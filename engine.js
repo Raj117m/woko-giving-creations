@@ -2,7 +2,7 @@
 // Fake demo data, forecasting, product groups, grouped supplier order runs,
 // learning of real delivery times, and the day-by-day autopilot simulation.
 
-export const VERSION = 4;
+export const VERSION = 5;
 export const DAY = 86400000;
 export const START = Date.UTC(2026, 11, 5); // Sat 5 Dec 2026
 const HIST_WEEKS = 26;
@@ -113,8 +113,8 @@ export function createState(seed = 20261205) {
     v: VERSION, seed, now: START, histEnd: START, dayIndex: 0, rev: 0,
     settings: { autopilot: true, weekCap: 500000, spikeX: 3 },
     suppliers, products, pos: [], log: [], poSeq: 100,
-    tally: { revenue: 0, profit: 0, lost: 0, autoSent: 0, days: 0, saved: 0 },
-    weeks: [], wk: { revenue: 0, lost: 0 },
+    tally: { revenue: 0, profit: 0, lost: 0, autoSent: 0, days: 0, saved: 0, freed: 0, done: 0 },
+    weeks: [], wk: { revenue: 0, lost: 0 }, eqiHist: [],
   };
   // 26 weeks of fake sales history
   for (const p of products) {
@@ -127,11 +127,13 @@ export function createState(seed = 20261205) {
   // starting stock and minimum levels
   const g = classify(state);
   for (const s of suppliers) s.lastRun = START - (2 + Math.floor(r() * (s.cycle - 2))) * DAY;
+  let overN = 0;
   for (const p of products) {
     p.min = Math.max(1, Math.ceil(level(state, p) * 5));
     const t = targets(state, p, g[p.id]);
     if (DEAD.includes(p.name)) p.stock = 24 + Math.floor(r() * 16);
-    else if (LOW.includes(p.name)) p.stock = Math.max(0, Math.min(p.min, Math.floor(t.rp * 0.45)));
+    else if (LOW.includes(p.name)) p.stock = LOW.indexOf(p.name) < 3 ? 0 : Math.max(0, Math.min(p.min, Math.floor(t.rp * 0.45)));
+    else if (g[p.id] === 'steady' && overN < 6 && Number(p.id.slice(1)) % 7 === 3) { p.stock = Math.ceil(t.S * 2.6) + 3; overN++; }
     else if (g[p.id] === 'loser') p.stock = 6 + Math.floor(r() * 10);
     else p.stock = Math.round(Math.max(t.rp * 1.1, t.S * (0.6 + r() * 0.6)));
   }
@@ -146,6 +148,7 @@ export function createState(seed = 20261205) {
     state.pos.push(run);
   }
   state.rev++;
+  state.eqiHist.push({ t: state.now, s: eqi(state).score });
   return state;
 }
 
@@ -480,6 +483,11 @@ export function step(state) {
     state.wk = { revenue: 0, lost: 0 };
   }
   state.rev++;
+  const before = state.eqiHist.at(-1)?.s ?? 0;
+  const now = eqi(state).score;
+  state.eqiHist.push({ t: state.now, s: now });
+  if (state.eqiHist.length > 120) state.eqiHist.shift();
+  if (now >= EQI_GOAL && before < EQI_GOAL) events.push({ t, kind: 'eqi', msg: `EQI state reached: score ${now}. Stock now matches demand.` });
   state.log = [...events.reverse(), ...state.log].slice(0, 60);
   return events;
 }
@@ -515,7 +523,9 @@ export function hampers(state, max = 6) {
     const full = sum(items.map((q) => q.price));
     const price = Math.round((full * 0.88) / 10) * 10 - 1;
     const cost = sum(items.map((q) => q.cost)) + Math.round(price * 0.06);
-    const can = Math.min(p.stock, ...picks.map((q) => q.stock));
+    const spare = (q) => Math.max(0, Math.floor((q.stock - Math.max(q.min, targets(state, q, g[q.id]).safety)) * 0.5));
+    const own = COVER[g[p.id]] > 0 ? Math.max(0, p.stock - targets(state, p, g[p.id]).S) : p.stock;
+    const can = Math.min(own, ...picks.map(spare));
     return { lead: p, items, price, full, profit: price - cost, can, freed: can * p.cost };
   });
 }
@@ -576,6 +586,195 @@ export function alerts(state) {
     if (po.status === 'ready') out.push({ level: 'warn', msg: `${po.id} for ${s.name} is ready to send on WhatsApp` });
   }
   return out;
+}
+
+// ---------- EQI: the equilibrium state WOKO steers towards ----------
+// EQI = every product WOKO keeps sits between its safety line and its aim,
+// no cash is stuck in stopped or excess stock, and nothing is sold out.
+export const EQI_GOAL = 85;
+export const EQI_LEVELS = [
+  { at: 0, name: 'Off balance' },
+  { at: 50, name: 'Finding balance' },
+  { at: 70, name: 'Nearly there' },
+  { at: EQI_GOAL, name: 'EQI state' },
+];
+export const EQI_STATUS = {
+  ok: 'In balance', coming: 'Low, refill coming', low: 'Too little', out: 'Sold out',
+  over: 'Too much', clear: 'Stopped, clearing', gone: 'Stopped, cleared',
+};
+export function eqiLevel(score) {
+  let l = EQI_LEVELS[0];
+  for (const x of EQI_LEVELS) if (score >= x.at) l = x;
+  return l;
+}
+/** Where one product stands against EQI. */
+export function productStatus(state, p, grp = classify(state)[p.id], t = null) {
+  if (COVER[grp] === 0) return p.stock > 0 ? 'clear' : 'gone';
+  if (p.stock === 0) return p.onOrder > 0 ? 'coming' : 'out';
+  t = t || targets(state, p, grp);
+  if (p.stock <= Math.max(p.min, t.safety)) return p.onOrder > 0 ? 'coming' : 'low';
+  if (p.stock > t.S * 1.6 + 3) return 'over';
+  return 'ok';
+}
+const eqiCache = new WeakMap();
+/** The EQI score (0-100) and its three parts. */
+export function eqi(state) {
+  const key = state.now + '|' + state.rev;
+  const c = eqiCache.get(state);
+  if (c && c.key === key) return c.val;
+  const g = classify(state);
+  const counts = { ok: 0, coming: 0, low: 0, out: 0, over: 0, clear: 0, gone: 0 };
+  const status = {};
+  let kept = 0, total = 0, stuck = 0, excess = 0;
+  for (const p of state.products) {
+    const grp = g[p.id];
+    const t = COVER[grp] === 0 ? null : targets(state, p, grp);
+    const st = productStatus(state, p, grp, t);
+    status[p.id] = st; counts[st]++;
+    total += p.stock * p.cost;
+    if (!t) stuck += p.stock * p.cost;
+    else kept++;
+    if (st === 'over') excess += (p.stock - t.S) * p.cost;
+  }
+  const balance = 50 * (counts.ok + 0.6 * counts.coming + 0.5 * counts.over) / Math.max(1, kept);
+  const stuckShare = total ? (stuck + excess) / total : 0;
+  const cash = 30 * clamp(1 - stuckShare / 0.3, 0, 1);
+  const flow = 20 * clamp(1 - counts.out / 4, 0, 1);
+  const score = Math.round(balance + cash + flow);
+  const val = {
+    score, goal: EQI_GOAL, level: eqiLevel(score), reached: score >= EQI_GOAL,
+    parts: [
+      { id: 'balance', label: 'Products in balance', got: balance, of: 50, note: `${counts.ok} of ${kept} kept products sit between safety and aim` },
+      { id: 'cash', label: 'Cash not stuck', got: cash, of: 30, note: `₹${fmt(stuck + excess)} stuck in stopped or extra stock` },
+      { id: 'flow', label: 'No sell-outs', got: flow, of: 20, note: counts.out ? `${counts.out} kept products sold out` : 'Nothing WOKO keeps is sold out' },
+    ],
+    counts, status, kept, stuck, excess, total,
+  };
+  eqiCache.set(state, { key, val });
+  return val;
+}
+/** Days in a row at EQI state, from the daily history. */
+export function eqiStreak(state) {
+  let n = 0;
+  for (let i = state.eqiHist.length - 1; i >= 0 && state.eqiHist[i].s >= EQI_GOAL; i--) n++;
+  return n;
+}
+
+/** The levers WOKO pulls: what it keeps out and what it keeps in. */
+export function levers(state) {
+  const g = classify(state);
+  const k = { star: [], steady: [], slow: [], dead: [], loser: [] };
+  for (const p of state.products) k[g[p.id]].push(p);
+  const val = (xs) => sum(xs.map((p) => p.stock * p.cost));
+  const runs = state.pos.filter((po) => po.status !== 'skip').length;
+  const skipped = state.pos.filter((po) => po.status === 'skip').length;
+  const learned = state.suppliers.filter((s) => !s.lock && s.deliveries.length >= 3).length;
+  return {
+    out: [
+      { id: 'loser', n: k.loser.length, value: val(k.loser), title: 'Money-losers never reordered', how: 'Discounts, shipping and returns eat the margin' },
+      { id: 'dead', n: k.dead.length, value: val(k.dead), title: 'Dead stock stopped', how: 'No sale in 60+ days, clear it' },
+    ],
+    thin: [{ id: 'slow', n: k.slow.length, value: val(k.slow), title: 'Slow sellers kept thin', how: '40% less safety stock' }],
+    in: [
+      { id: 'star', n: k.star.length, value: val(k.star), title: 'Stars get 25% extra cover', how: 'Profitable and fast: never run dry' },
+      { id: 'steady', n: k.steady.length, value: val(k.steady), title: 'Steady items at normal cover', how: 'Forecast plus safety, no more' },
+    ],
+    habits: [
+      { n: runs, title: 'Grouped orders, one per supplier' },
+      { n: skipped, title: 'Tiny orders skipped' },
+      { n: learned, title: 'Delivery times learned' },
+    ],
+  };
+}
+
+/** What WOKO asks the owner to do, each with the EQI points it is worth. */
+export function asks(state) {
+  const out = [];
+  for (const po of state.pos) {
+    const s = sup(state, po.sup);
+    if (po.status === 'ready') out.push({ id: 'send:' + po.id, kind: 'send', ref: po.id, title: `Send ${po.id} to ${s.name}`, why: 'WhatsApp text is ready, one tap', btn: 'Mark sent' });
+    else if (po.status === 'held') out.push({ id: 'held:' + po.id, kind: 'approve', ref: po.id, title: `Approve held ${po.id} (${s.name})`, why: po.reason || 'Guard rail caught a spike', btn: 'Approve and send' });
+    else if (po.status === 'sent' && !po.chased && state.now - po.sent > leadUsed(s).days * DAY) {
+      out.push({ id: 'late:' + po.id, kind: 'chase', ref: po.id, title: `Call ${s.name} about ${po.id}`, why: `Late by ${Math.round((state.now - po.sent) / DAY - leadUsed(s).days)} days`, btn: 'Called them' });
+    }
+  }
+  const q = eqi(state), g = classify(state);
+  for (const hp of hampers(state, 6)) {
+    if (hp.can < 2 || q.status[hp.lead.id] === 'over') continue; // overstock gets a simple offer instead
+    out.push({ id: 'hamper:' + hp.lead.id, kind: 'hamper', ref: hp.lead.id, title: `Sell ${hp.can} hampers built on ${hp.lead.name}`, why: `Frees ₹${fmt(hp.freed)} stuck in stock`, btn: 'Done, sold' });
+  }
+  for (const p of state.products) {
+    if (q.status[p.id] !== 'over') continue;
+    const extra = p.stock - targets(state, p, g[p.id]).S;
+    out.push({ id: 'offer:' + p.id, kind: 'offer', ref: p.id, title: `10% offer on ${p.name}`, why: `${extra} more than needed: ₹${fmt(extra * p.cost)} stuck`, btn: 'Done, sold' });
+  }
+  return out;
+}
+/** Do what an ask says (in the demo, "sold" hampers sell at once). */
+export function applyAsk(state, ask) {
+  const t = state.now;
+  let msg = null;
+  const po = ask.ref && state.pos.find((x) => x.id === ask.ref);
+  if (ask.kind === 'send' && po && po.status === 'ready') { sendPO(state, po, t); msg = `You sent ${po.id}.`; }
+  if (ask.kind === 'approve' && po && po.status === 'held') {
+    for (const l of po.lines) l.held = false;
+    finish(po, sum(po.lines.map((l) => l.qty * l.cost)));
+    sendPO(state, po, t);
+    msg = `You approved ${po.id}; it went out.`;
+  }
+  if (ask.kind === 'chase' && po) { po.chased = t; msg = `You called about ${po.id}.`; }
+  if (ask.kind === 'hamper') {
+    const hp = hampers(state, 8).find((x) => x.lead.id === ask.ref);
+    if (hp && hp.can > 0) {
+      for (const q of hp.items) q.stock = Math.max(0, q.stock - hp.can);
+      state.tally.freed += hp.freed;
+      state.tally.revenue += hp.can * hp.price;
+      state.tally.profit += hp.can * hp.profit;
+      msg = `You sold ${hp.can} hampers: ₹${fmt(hp.freed)} of stuck stock is cash again.`;
+    }
+  }
+  if (ask.kind === 'offer') {
+    const p = prod(state, ask.ref);
+    const extra = p ? p.stock - targets(state, p, classify(state)[p.id]).S : 0;
+    if (extra > 0) {
+      p.stock -= extra;
+      state.tally.freed += extra * p.cost;
+      state.tally.revenue += extra * p.price * 0.9;
+      state.tally.profit += extra * (p.price * 0.9 - p.cost);
+      msg = `You sold ${extra} extra ${p.name} on offer: ₹${fmt(extra * p.cost)} back as cash.`;
+    }
+  }
+  if (!msg) return null;
+  state.tally.done++;
+  state.rev++;
+  const before = state.eqiHist.at(-1)?.s ?? 0;
+  const now = eqi(state).score;
+  if (state.eqiHist.at(-1)?.t === state.now) state.eqiHist.at(-1).s = now;
+  else state.eqiHist.push({ t: state.now, s: now });
+  const log = [{ t, kind: 'you', msg }];
+  if (now >= EQI_GOAL && before < EQI_GOAL) log.unshift({ t, kind: 'eqi', msg: `EQI state reached: score ${now}. Stock now matches demand.` });
+  state.log = [...log, ...state.log].slice(0, 60);
+  return msg;
+}
+/** EQI points an ask would add, worked out on a copy. */
+export function askGain(state, ask) {
+  const copy = structuredClone(state);
+  applyAsk(copy, ask);
+  return eqi(copy).score - eqi(state).score;
+}
+
+/** Badges: small milestones on the way to EQI. */
+export function badges(state) {
+  const best = Math.max(0, ...state.eqiHist.map((x) => x.s));
+  return [
+    { id: 'auto', name: 'First auto order', how: 'Autopilot sends an order', got: state.tally.autoSent > 0 },
+    { id: 'bulk', name: 'Bulk saver', how: 'Unlock a bulk discount', got: state.tally.saved > 0 },
+    { id: 'learn', name: 'Fast learner', how: 'Learn a real delivery time', got: state.suppliers.some((s) => s.deliveries.length >= 3) },
+    { id: 'free', name: 'Cash freer', how: 'Free ₹10k of stuck stock', got: state.tally.freed >= 10000 },
+    { id: 'clean', name: 'Clean week', how: 'A week with almost no sell-outs', got: state.weeks.some((w) => w.lost < 0.01 * Math.max(1, w.revenue)) },
+    { id: 'eqi', name: 'EQI reached', how: `Score ${EQI_GOAL} or more`, got: best >= EQI_GOAL },
+    { id: 'streak', name: 'Steady hand', how: '7 days in EQI state', got: eqiStreak(state) >= 7 },
+  ];
 }
 
 // ---------- supplier messages (WhatsApp and phone, done by hand) ----------

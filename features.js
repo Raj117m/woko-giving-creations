@@ -20,6 +20,18 @@ export const FEATURES = {
       ],
     },
     {
+      id: 'eqi', label: 'EQI', icon: 'target', nav: true,
+      bullets: [
+        'EQI score pinned on every screen',
+        'Score 85 means EQI state',
+        'Balance, cash and sell-outs scored',
+        'One dot per product, live',
+        'Shows what WOKO keeps out',
+        'Asks you, shows points per task',
+        'Badges and streaks for steady stock',
+      ],
+    },
+    {
       id: 'products', label: 'Products', icon: 'box', nav: true,
       bullets: [
         'All 80 products, one screen',
@@ -86,6 +98,7 @@ export const FEATURES = {
         'Profitable stars get extra cover',
         'Slow products get thinner stock',
         'Runs alone, no daily checking',
+        'Steers every product toward EQI',
       ],
     },
     {
@@ -123,6 +136,7 @@ export const FEATURES = {
         'Details slide in, never lose place',
         'Screens glide gently when switching',
         'Numbers count up, bars grow',
+        'EQI ring fills, points float up',
         'Calm motion, off when phone asks',
       ],
     },

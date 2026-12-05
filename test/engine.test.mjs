@@ -44,6 +44,21 @@ ok(E.hampers(st).length >= 4, 'hamper ideas made');
 ok(E.festivalPlan(st).length >= 4, 'festival plans made');
 ok(E.poMessage(st, run).includes('Giving Creations'), 'WhatsApp message built');
 
+// EQI: the balance score WOKO steers toward
+const e0 = E.eqi(E.createState());
+ok(e0.score >= 40 && e0.score < E.EQI_GOAL, 'demo starts off EQI state: ' + e0.score);
+ok(Math.abs(e0.parts.reduce((n, p) => n + p.got, 0) - e0.score) <= 0.5, 'EQI parts add up to the score');
+const eSim = E.eqi(sim);
+ok(eSim.score > e0.score, `autopilot raises EQI: ${e0.score} -> ${eSim.score}`);
+ok(sim.eqiHist.length === 29, 'EQI recorded every day');
+const before = eSim.score;
+for (const a of E.asks(sim)) E.applyAsk(sim, a);
+ok(E.eqi(sim).score >= E.EQI_GOAL, `owner's asks reach EQI state: ${before} -> ${E.eqi(sim).score}`);
+ok(E.asks(sim).every((a) => a.kind !== 'offer' && a.kind !== 'send'), 'done asks disappear');
+ok(E.badges(sim).some((b) => b.id === 'eqi' && b.got), 'EQI badge earned');
+const fresh = E.createState();
+ok(E.asks(fresh).every((a) => E.askGain(fresh, a) >= 0), 'no ask lowers EQI');
+
 // What's inside page: every bullet 4-7 words
 const all = [...FEATURES.screens.flatMap((s) => s.bullets), ...FEATURES.sections.flatMap((s) => s.bullets)];
 const bad = all.filter((b) => { const n = b.split(/\s+/).length; return n < 3 || n > 7; });

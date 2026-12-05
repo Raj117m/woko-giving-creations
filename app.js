@@ -47,6 +47,9 @@ const ICONS = {
   alert: 'M12 9v4 M12 17h.01 M10.3 3.9L2 18a2 2 0 0 0 1.7 3h16.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z',
   sort: 'M8 9l4-4 4 4 M8 15l4 4 4-4', skip: 'M5 5l9 7-9 7z M18 5v14',
   logo: 'M4 6l3.5 12L11 9l3 9 3.5-12',
+  target: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M12 7.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 0 0 0-9z M12 11.2a.8.8 0 1 0 0 1.6a.8.8 0 0 0 0-1.6z',
+  medal: 'M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5l-5.3 2.9 1.2-6-4.5-4.1 6-.7z',
+  tag: 'M3 12V4h8l10 10-8 8z M7.5 7.5h.01',
 };
 function icon(name, cls = 'ic') {
   const s = document.createElementNS(NS, 'svg');
@@ -108,7 +111,7 @@ function save() {
 function changed() { state.rev++; save(); render(); }
 
 let screen = 'home';
-const ui = { q: '', g: 'all', sort: 'days', dir: 1, sSort: 'score', ordersTab: 'ready', ideasTab: 'fest', showScript: false };
+const ui = { q: '', g: 'all', sort: 'days', dir: 1, sSort: 'score', ordersTab: 'ready', ideasTab: 'fest', showScript: false, allAsks: false };
 let side = null; // { type: 'product' | 'po' | 'supplier', id }
 let play = { on: false, left: 0, total: 28, timer: 0 };
 const seenLog = new Set();
@@ -126,6 +129,7 @@ function draw() {
   main.replaceChildren(h('div', { class: 'page' }, (SCREENS[screen] || SCREENS.home)()));
   if (focusId === 'search') { const s = document.getElementById('search'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }
   drawTop();
+  drawEqiBar();
   drawSide();
   placeIndicator();
 }
@@ -371,6 +375,195 @@ const SCREENS = {
   },
 };
 
+// ---------- EQI: the balance score, pinned on every screen ----------
+const lastRing = new Map();
+function ringBox(key, score, size, big) {
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 44 44'); svg.setAttribute('class', 'ring'); svg.setAttribute('aria-hidden', 'true');
+  const circle = (cls, r) => {
+    const c = document.createElementNS(NS, 'circle');
+    c.setAttribute('cx', '22'); c.setAttribute('cy', '22'); c.setAttribute('r', String(r)); c.setAttribute('pathLength', '100'); c.setAttribute('class', cls);
+    return c;
+  };
+  const fill = circle('ring-fill', 19);
+  const from = lastRing.has(key) ? lastRing.get(key) : score;
+  lastRing.set(key, score);
+  fill.style.strokeDashoffset = String(100 - from);
+  if (from !== score && !reduce.matches) requestAnimationFrame(() => requestAnimationFrame(() => { fill.style.strokeDashoffset = String(100 - score); }));
+  else fill.style.strokeDashoffset = String(100 - score);
+  const a = (E.EQI_GOAL / 100) * 2 * Math.PI;
+  const goal = document.createElementNS(NS, 'line');
+  goal.setAttribute('x1', String(22 + 15.2 * Math.cos(a))); goal.setAttribute('y1', String(22 + 15.2 * Math.sin(a)));
+  goal.setAttribute('x2', String(22 + 22.6 * Math.cos(a))); goal.setAttribute('y2', String(22 + 22.6 * Math.sin(a)));
+  goal.setAttribute('class', 'ring-goal');
+  svg.append(circle('ring-track', 19), fill, goal);
+  const q = E.eqi(state);
+  return h('span', { class: 'ringbox' + (big ? ' big' : '') + (score >= E.EQI_GOAL ? ' won' : ''), style: { width: size + 'px', height: size + 'px' } },
+    svg, h('span', { class: 'ring-num' }, count('ring-' + key, score, String), big ? h('small', { text: q.level.name }) : null));
+}
+
+const seenAsk = new Set();
+let askCache = { rev: -1 };
+function askList() {
+  if (askCache.rev === state.rev && askCache.now === state.now && askCache.play === play.on) return askCache.list;
+  const list = E.asks(state).map((a) => ({ ...a, gain: play.on ? null : E.askGain(state, a) }));
+  if (!play.on) list.sort((x, y) => y.gain - x.gain);
+  askCache = { rev: state.rev, now: state.now, play: play.on, list };
+  return list;
+}
+let gainFx = null; // { n, at }: the "+6" that floats up from the ring
+function doAsk(a) {
+  const before = E.eqi(state).score;
+  const msg = E.applyAsk(state, a);
+  if (!msg) { toast('Already done'); render(); return; }
+  const d = E.eqi(state).score - before;
+  gainFx = { n: d, at: performance.now() };
+  toast(d > 0 ? `+${d} EQI. ${msg}` : msg);
+  changed();
+  setTimeout(render, 1500); // clear the float once it has finished
+}
+const askIcon = { send: 'send', approve: 'alert', chase: 'phone', hamper: 'bulb', offer: 'tag' };
+function gainChip(a) {
+  if (a.gain == null) return null;
+  if (a.gain > 0) return h('span', { class: 'gain', text: `+${a.gain} EQI` });
+  return h('span', { class: 'gain zero', text: a.kind === 'chase' ? 'keeps it on time' : 'frees cash' });
+}
+function openAsk(a) {
+  if (a.kind === 'hamper' || a.kind === 'offer') openSide({ type: 'product', id: a.ref });
+  else openSide({ type: 'po', id: a.ref });
+}
+
+let lastScore = null, winUntil = 0, badgeSeen = null;
+function drawEqiBar() {
+  const host = document.getElementById('eqibar');
+  const q = E.eqi(state), list = askList(), streak = E.eqiStreak(state);
+  if (lastScore != null && lastScore < q.goal && q.score >= q.goal) {
+    winUntil = performance.now() + 1800;
+    toast(`EQI state reached at ${q.score}. Stock matches demand.`);
+    setTimeout(render, 1850);
+  }
+  lastScore = q.score;
+  const got = E.badges(state).filter((b) => b.got);
+  if (badgeSeen) { const fresh = got.filter((b) => !badgeSeen.has(b.id)); if (fresh.length) setTimeout(() => toast('Badge unlocked: ' + fresh.map((b) => b.name).join(', ')), performance.now() < winUntil || (gainFx && performance.now() - gainFx.at < 600) ? 2100 : 0); }
+  badgeSeen = new Set(got.map((b) => b.id));
+  const fxAge = gainFx ? performance.now() - gainFx.at : Infinity;
+  const top = list[0];
+  host.className = 'eqibar' + (q.reached ? ' won' : '') + (performance.now() < winUntil ? ' celebrate' : '');
+  host.replaceChildren(
+    h('a', { class: 'eqi-main', href: '#eqi', 'aria-label': `EQI ${q.score} of 100, ${q.level.name}. Open the EQI screen.` },
+      ringBox('bar', q.score, 42),
+      h('span', { class: 'eqi-text' },
+        h('b', null, 'EQI', h('em', { text: q.level.name })),
+        h('small', { text: q.reached ? (streak > 1 ? `${streak} days in a row` : 'Stock matches demand') : `${q.goal - q.score} points to EQI state` })),
+      fxAge < 1400 && gainFx.n ? h('span', { class: 'gain-fx' + (gainFx.n < 0 ? ' down' : ''), style: { animationDelay: -Math.round(fxAge) + 'ms' }, text: (gainFx.n > 0 ? '+' : '') + gainFx.n }) : null),
+    h('div', { class: 'eqi-parts' }, q.parts.map((pt) => h('span', { class: 'eqi-part', title: pt.note },
+      h('small', { text: pt.label }),
+      h('span', { class: 'eqi-mini' }, bar('bar-' + pt.id, pt.got / pt.of, pt.got / pt.of >= 0.85 ? 'ok' : pt.got / pt.of >= 0.5 ? 'warn' : 'bad', null, true)),
+      h('b', null, count('barp-' + pt.id, Math.round(pt.got), String), h('i', { text: '/' + pt.of }))))),
+    top ? h('div', { class: 'eqi-ask' },
+      h('button', { class: 'linkish', onclick: () => openAsk(top) }, h('small', { text: play.on ? 'Next ask' : 'Best next step' }), h('b', { text: top.title })),
+      gainChip(top),
+      h('button', { class: 'ghost sm', disabled: play.on, onclick: () => doAsk(top) }, top.btn))
+      : h('div', { class: 'eqi-ask calm' }, icon('check', 'ic sm'), h('span', { text: 'Nothing needs you. WOKO holds the balance.' })),
+    h('a', { class: 'eqi-count' + (list.length ? '' : ' none'), href: '#eqi', 'aria-label': `${list.length} asks for you` }, h('b', { text: String(list.length) }), h('span', { text: list.length === 1 ? 'ask' : 'asks' })));
+}
+
+const STATUS_ORDER = ['ok', 'coming', 'low', 'out', 'over', 'clear', 'gone'];
+const lastDot = new Map();
+function dotField(q) {
+  const counts = q.counts;
+  return h('div', null,
+    h('div', { class: 'dots', role: 'list' }, state.products.map((p) => {
+      const st = q.status[p.id];
+      const flip = lastDot.has(p.id) && lastDot.get(p.id) !== st;
+      lastDot.set(p.id, st);
+      return h('button', { class: 'pdot eq-' + st + (flip ? ' flip' : ''), role: 'listitem', title: `${p.name}: ${E.EQI_STATUS[st]}`, 'aria-label': `${p.name}: ${E.EQI_STATUS[st]}`,
+        onclick: () => openSide({ type: 'product', id: p.id }) });
+    })),
+    h('ul', { class: 'dot-legend' }, STATUS_ORDER.filter((k) => counts[k]).map((k) =>
+      h('li', null, h('i', { class: 'eq-' + k }), E.EQI_STATUS[k], h('b', null, count('dl-' + k, counts[k], String))))));
+}
+function leverCol(kind, title, sub, items) {
+  const ico = { out: 'x', thin: 'sort', in: 'check' }[kind];
+  return h('div', { class: 'lever ' + kind },
+    h('div', { class: 'flow', 'aria-hidden': 'true' }),
+    h('header', null, h('span', { class: 'lv-ic' }, icon(ico, 'ic sm')), h('span', null, h('b', { text: title }), h('small', { text: sub }))),
+    items.map((x) => h('div', { class: 'lv-row' },
+      h('b', { class: 'lv-n' }, count('lvn-' + x.id, x.n, String)),
+      h('span', null, x.title, h('small', { text: x.how })),
+      h('em', null, count('lv-' + x.id, x.value, lakh)))));
+}
+function eqiChart() {
+  const pts = state.eqiHist.slice(-60);
+  if (pts.length < 2) return h('div', { class: 'empty' }, icon('play'), 'Play autopilot to draw the EQI line day by day.');
+  const W = 300, H = 120, lo = 40, y = (v) => H - ((Math.max(lo, v) - lo) / (100 - lo)) * H, x = (i) => (i / (pts.length - 1)) * W;
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('class', 'eqichart');
+  svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', `EQI went from ${pts[0].s} to ${pts.at(-1).s}`);
+  const el = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v)); return e; };
+  const line = pts.map((p, i) => `${x(i).toFixed(1)},${y(p.s).toFixed(1)}`).join(' ');
+  svg.append(
+    el('polygon', { points: `0,${H} ${line} ${W},${H}`, class: 'eqa' }),
+    el('line', { x1: 0, x2: W, y1: y(E.EQI_GOAL), y2: y(E.EQI_GOAL), class: 'eqg' }),
+    el('polyline', { points: line, class: 'eql' }));
+  const last = pts.at(-1);
+  return h('div', { class: 'chartbox' },
+    h('div', { class: 'plot' }, svg, h('span', { class: 'chart-dot' + (last.s >= E.EQI_GOAL ? ' won' : ''), style: { left: '100%', top: (y(last.s) / H) * 100 + '%' } })),
+    h('div', { class: 'chart-axis' }, h('span', { text: E.dateText(pts[0].t) }), h('span', { text: 'EQI ' + E.EQI_GOAL }), h('span', { text: E.dateText(last.t) })));
+}
+SCREENS.eqi = function () {
+  const q = E.eqi(state), list = askList(), lv = E.levers(state), streak = E.eqiStreak(state);
+  const best = Math.max(0, ...state.eqiHist.map((x) => x.s));
+  const bs = E.badges(state);
+  return [
+    h('div', { class: 'head' }, h('div', null, h('h1', { text: 'EQI: stock in balance' }),
+      h('p', { text: 'EQI state means every product you keep sits between its safety line and its aim, no cash is stuck in stock that does not sell, and nothing is sold out. WOKO steers there every day. A few steps need your hand.' }))),
+    h('div', { class: 'bento' },
+      h('section', { class: 'panel c7 eqi-hero' + (q.reached ? ' won' : '') },
+        h('div', { class: 'hero-ring' }, ringBox('hero', q.score, 164, true),
+          h('ol', { class: 'ladder' }, E.EQI_LEVELS.map((l) => h('li', { class: q.level.at === l.at ? 'here' : q.score >= l.at ? 'past' : null },
+            h('b', { text: String(l.at) }), h('span', { text: l.name }))))),
+        h('div', { class: 'hero-side' },
+          h('div', { class: 'parts' }, q.parts.map((pt) => h('div', { class: 'part' },
+            h('div', { class: 'part-top' }, h('span', { text: pt.label }), h('b', null, count('pt-' + pt.id, Math.round(pt.got), String), h('i', { text: ' / ' + pt.of }))),
+            bar('pt-' + pt.id, pt.got / pt.of, pt.got / pt.of >= 0.85 ? 'ok' : pt.got / pt.of >= 0.5 ? 'warn' : 'bad'),
+            h('small', { text: pt.note })))),
+          h('div', { class: 'hero-foot' },
+            h('span', null, h('b', { text: String(streak) }), streak === 1 ? ' day in EQI' : ' days in EQI'),
+            h('span', null, h('b', { text: String(best) }), ' best score'),
+            h('span', null, h('b', { text: String(state.tally.done) }), ' steps by you'),
+            h('button', { class: play.on ? 'ghost sm' : 'primary sm', onclick: togglePlay }, icon(play.on ? 'pause' : 'play', 'ic sm solid'), play.on ? 'Pause' : state.tally.days ? 'Play 4 more weeks' : 'Play 4 weeks')))),
+      h('section', { class: 'panel c5' },
+        h('div', { class: 'sec-head' }, h('h2', { text: 'Asked of you' }), list.length ? h('span', { class: 'muted small', text: play.on ? 'Pause to act' : 'Biggest gain first' }) : null),
+        list.length ? h('ul', { class: 'asks' }, list.slice(0, ui.allAsks ? 99 : 4).map((a) => h('li', { class: 'ask' + (seenAsk.has(a.id) ? '' : ' enter'), onanimationend: () => seenAsk.add(a.id) },
+          h('span', { class: 'ask-ic k-' + a.kind }, icon(askIcon[a.kind], 'ic sm')),
+          h('button', { class: 't', onclick: () => openAsk(a) }, a.title, h('small', { text: a.why })),
+          h('span', { class: 'ask-go' }, gainChip(a), h('button', { class: 'ghost sm', disabled: play.on, onclick: () => doAsk(a) }, a.btn)))))
+          : h('div', { class: 'empty' }, icon('check'), 'Nothing needs you. WOKO holds the balance alone.'),
+        list.length > 4 ? h('button', { class: 'linkish more', onclick: () => { ui.allAsks = !ui.allAsks; render(); } }, ui.allAsks ? 'Show fewer' : `Show all ${list.length}`) : null),
+      h('section', { class: 'panel c12' },
+        h('div', { class: 'sec-head' }, h('h2', { text: 'How WOKO keeps you in EQI' }), h('span', { class: 'muted small sec-note', text: 'Unneeded stock out, important stock in' })),
+        h('div', { class: 'lever-grid' },
+          leverCol('out', 'Kept out', 'Never reordered. Cleared to free cash.', lv.out),
+          leverCol('thin', 'Kept thin', 'Ordered with a small buffer.', lv.thin),
+          leverCol('in', 'Kept in', 'Always stocked. Stars get extra.', lv.in)),
+        h('div', { class: 'habits' }, lv.habits.map((x, i) => h('span', null, h('b', null, count('hb' + i, x.n, String)), x.title)))),
+      h('section', { class: 'panel c7' },
+        h('div', { class: 'sec-head' }, h('h2', { text: `${state.products.length} products, one dot each` }), h('span', { class: 'muted small sec-note', text: 'Tap a dot to see why' })),
+        dotField(q)),
+      h('section', { class: 'panel c5' },
+        h('div', { class: 'sec-head' }, h('h2', { text: 'What WOKO changed' }), state.log.length ? h('span', { class: 'muted small', text: 'newest first' }) : null),
+        feed()),
+      h('section', { class: 'panel c5' },
+        h('div', { class: 'sec-head' }, h('h2', { text: 'EQI day by day' }), h('span', { class: 'muted small', text: 'dashed line: EQI state' })),
+        eqiChart()),
+      h('section', { class: 'panel c7' },
+        h('div', { class: 'sec-head' }, h('h2', { text: 'Badges' }), h('span', { class: 'muted small', text: `${bs.filter((b) => b.got).length} of ${bs.length}` })),
+        h('ul', { class: 'badges' }, bs.map((b) => h('li', { class: b.got ? 'got' : null },
+          h('span', { class: 'medal' }, icon('medal', 'ic')), h('b', { text: b.name }), h('small', { text: b.how })))))),
+  ];
+};
+
 // ---------- home pieces ----------
 function kpi(label, value) { return h('div', { class: 'kpi' }, h('span', { text: label }), h('b', null, value)); }
 function weekAhead() {
@@ -414,7 +607,7 @@ function needsYou() {
 }
 function feed() {
   if (!state.log.length) return h('div', { class: 'empty' }, icon('play'), 'Press Play 4 weeks to watch orders go out and goods come in.');
-  const ico = { order: 'send', in: 'inbox', skip: 'skip', held: 'alert', out: 'alert' };
+  const ico = { order: 'send', in: 'inbox', skip: 'skip', held: 'alert', out: 'alert', you: 'check', eqi: 'target' };
   return h('ul', { class: 'feed' }, state.log.slice(0, 8).map((e) => {
     const k = e.t + '|' + e.msg;
     const fresh = !seenLog.has(k);
@@ -601,7 +794,8 @@ function productDetail(p) {
     : `Next ${s.name} order goes out ${relDay(next)} (${E.dateText(next)}). Goods take about ${t.lead} days and the order after that comes ${t.gap} days later, so WOKO fills this up to about ${t.S}, counting what is already on the way.`;
   return h('div', null,
     sideHead(p.name, s.name),
-    h('span', { class: 'pill g-' + g }, h('i'), E.GROUP_TEXT[g]),
+    h('div', { class: 'pills' }, h('span', { class: 'pill g-' + g }, h('i'), E.GROUP_TEXT[g]),
+      h('span', { class: 'pill peq-' + E.eqi(state).status[p.id] }, icon('target', 'ic sm'), 'EQI: ' + E.EQI_STATUS[E.eqi(state).status[p.id]])),
     spark(p),
     h('div', { class: 'legend-line' }, h('span', null, h('i'), 'sold per week'), h('span', null, h('i', { class: 'f' }), 'WOKO forecast')),
     h('div', { class: 'why', text: why }),
