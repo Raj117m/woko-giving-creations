@@ -1,4 +1,4 @@
-// WOKO screens. Builds every element with createElement/textContent:
+// WOKO screens (v2). Builds every element with createElement/textContent:
 // no innerHTML anywhere, so Trusted Types can stay switched on.
 import { FEATURES } from './features.js';
 import * as E from './engine.js';
@@ -11,6 +11,9 @@ const tt = window.trustedTypes ? window.trustedTypes.createPolicy('woko', {
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register(tt ? tt.createScriptURL('./sw.js') : './sw.js').catch(() => {});
 }
+const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+const wide = matchMedia('(min-width: 900px)'); // tables + boards from here up
+const big = matchMedia('(min-width: 1180px)'); // side panel from here up
 
 // ---------- tiny DOM helpers ----------
 function h(tag, props, ...kids) {
@@ -34,8 +37,16 @@ const ICONS = {
   users: 'M9 11a4 4 0 1 0 0-8a4 4 0 0 0 0 8z M2 21v-1a6 6 0 0 1 12 0v1 M16 3.5a4 4 0 0 1 0 7 M22 21v-1a6 6 0 0 0-4-5.6',
   bulb: 'M9 18h6 M10 21h4 M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V17h5v-1.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z',
   gear: 'M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z M12 2v3 M12 19v3 M2 12h3 M19 12h3 M4.9 4.9L7 7 M17 17l2.1 2.1 M4.9 19.1L7 17 M17 7l2.1-2.1',
-  play: 'M7 4l13 8-13 8z',
-  pause: 'M7 4h4v16H7z M14 4h4v16h-4z',
+  play: 'M7 4l13 8-13 8z', pause: 'M7 4h4v16H7z M14 4h4v16h-4z',
+  search: 'M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14z M20 20l-4-4',
+  x: 'M6 6l12 12 M18 6L6 18', check: 'M5 12l5 5L20 7', arrow: 'M5 12h14 M13 6l6 6-6 6',
+  send: 'M4 12l16-8-6 16-3-7z', inbox: 'M4 13l2-8h12l2 8 M4 13v6h16v-6h-5l-1 2h-4l-1-2z',
+  chat: 'M21 12a8 8 0 0 1-11.6 7.1L4 20l1.4-4.6A8 8 0 1 1 21 12z',
+  phone: 'M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z',
+  copy: 'M9 9h11v11H9z M5 15H4V4h11v1', info: 'M12 8h.01 M11 12h1v5h1 M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z',
+  alert: 'M12 9v4 M12 17h.01 M10.3 3.9L2 18a2 2 0 0 0 1.7 3h16.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z',
+  sort: 'M8 9l4-4 4 4 M8 15l4 4 4-4', skip: 'M5 5l9 7-9 7z M18 5v14',
+  logo: 'M4 6l3.5 12L11 9l3 9 3.5-12',
 };
 function icon(name, cls = 'ic') {
   const s = document.createElementNS(NS, 'svg');
@@ -45,6 +56,39 @@ function icon(name, cls = 'ic') {
 }
 const rs = (n) => '₹' + E.fmt(n);
 const pct = (x) => Math.round(x * 100) + '%';
+const lakh = (n) => (n >= 100000 ? '₹' + (n / 100000).toFixed(n >= 1000000 ? 1 : 2).replace(/\.?0+$/, '') + 'L' : rs(n));
+
+// ---------- motion helpers: numbers count, bars grow, both from their last value ----------
+const lastNum = new Map();
+function count(key, value, format = rs) {
+  const el = h('span', { class: 'num' });
+  const from = lastNum.has(key) ? lastNum.get(key) : value;
+  lastNum.set(key, value);
+  if (from === value || reduce.matches) { el.textContent = format(value); return el; }
+  const t0 = performance.now(), dur = play.on ? 240 : 520;
+  el.textContent = format(from);
+  const tick = (now) => {
+    const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 4);
+    el.textContent = format(from + (value - from) * e);
+    if (k < 1 && el.isConnected) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  return el;
+}
+const lastBar = new Map();
+function bar(key, ratio, cls, marker, thin) {
+  ratio = Math.max(0, Math.min(1, ratio));
+  const fill = h('span', { class: 'fill ' + cls });
+  const from = lastBar.has(key) ? lastBar.get(key) : 0;
+  lastBar.set(key, ratio);
+  if (reduce.matches || from === ratio) fill.style.transform = `scaleX(${ratio})`;
+  else {
+    fill.style.transform = `scaleX(${from})`;
+    requestAnimationFrame(() => requestAnimationFrame(() => { fill.style.transform = `scaleX(${ratio})`; }));
+  }
+  return h('div', { class: 'track' + (thin ? ' thin' : '') }, fill,
+    marker != null ? h('span', { class: 'rp', style: { left: Math.min(100, marker * 100) + '%' } }) : null);
+}
 
 // ---------- state (fake demo data, saved only in this browser) ----------
 const KEY = 'woko.demo.v' + E.VERSION;
@@ -64,9 +108,10 @@ function save() {
 function changed() { state.rev++; save(); render(); }
 
 let screen = 'home';
-let filter = { q: '', g: 'all' };
-let sheetView = null;
+const ui = { q: '', g: 'all', sort: 'days', dir: 1, sSort: 'score', ordersTab: 'ready', ideasTab: 'fest', showScript: false };
+let side = null; // { type: 'product' | 'po' | 'supplier', id }
 let play = { on: false, left: 0, total: 28, timer: 0 };
+const seenLog = new Set();
 
 // ---------- render loop: one draw per frame at most ----------
 let queued = false;
@@ -77,28 +122,52 @@ function render() {
 }
 function draw() {
   const main = document.getElementById('main');
-  const keepFocus = document.activeElement && document.activeElement.id === 'search';
-  const build = SCREENS[screen] || SCREENS.home;
-  main.replaceChildren(build());
-  if (keepFocus) { const s = document.getElementById('search'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }
-  document.getElementById('today').textContent = E.dateText(state.now, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) + (state.tally.days ? ` · day ${state.tally.days}` : '');
-  for (const a of document.querySelectorAll('#nav a')) a.toggleAttribute('aria-current', a.dataset.id === screen) && a.setAttribute('aria-current', 'page');
-  drawSheet();
+  const focusId = document.activeElement && document.activeElement.id;
+  main.replaceChildren(h('div', { class: 'page' }, (SCREENS[screen] || SCREENS.home)()));
+  if (focusId === 'search') { const s = document.getElementById('search'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }
+  drawTop();
+  drawSide();
+  placeIndicator();
 }
+function drawTop() {
+  document.getElementById('today').textContent = E.dateText(state.now, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) + (state.tally.days ? ` · day ${state.tally.days}` : '');
+  const live = document.getElementById('live');
+  live.className = 'live' + (state.settings.autopilot ? '' : ' off') + (play.on ? ' running' : '');
+  live.lastChild.textContent = play.on ? 'Autopilot running' : state.settings.autopilot ? 'Autopilot on' : 'Autopilot off';
+  for (const a of document.querySelectorAll('#nav a')) {
+    if (a.dataset.id === screen) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  }
+}
+function placeIndicator() {
+  const nav = document.getElementById('nav');
+  const ind = nav.querySelector('.nav-ind');
+  const a = nav.querySelector('a[aria-current]');
+  if (!a) { ind.style.opacity = '0'; return; }
+  ind.style.opacity = '1';
+  ind.style.width = a.offsetWidth + 'px';
+  ind.style.height = a.offsetHeight + 'px';
+  ind.style.transform = `translate(${a.offsetLeft}px, ${a.offsetTop}px)`;
+}
+window.addEventListener('resize', () => placeIndicator());
+for (const mq of [wide, big]) mq.addEventListener('change', () => render());
 
-function go(id) {
-  screen = FEATURES.screens.some((s) => s.id === id) ? id : 'home';
+function go(id, opts = {}) {
+  const next = FEATURES.screens.some((s) => s.id === id) ? id : 'home';
+  const switching = next !== screen;
+  screen = next;
+  if (opts.g) ui.g = opts.g;
   if (location.hash.slice(1) !== screen) history.replaceState(null, '', '#' + screen);
-  render();
-  document.getElementById('main').focus({ preventScroll: true });
-  window.scrollTo({ top: 0 });
+  if (switching && side && !big.matches) side = null;
+  if (switching && document.startViewTransition && !reduce.matches) document.startViewTransition(() => draw());
+  else render();
+  if (switching) { document.getElementById('main').focus({ preventScroll: true }); window.scrollTo({ top: 0 }); }
 }
 window.addEventListener('hashchange', () => go(location.hash.slice(1)));
 
 function toast(msg) {
   const t = document.getElementById('toast');
   t.textContent = msg; t.classList.add('on');
-  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 1800);
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 2000);
 }
 
 // ---------- autopilot playback ----------
@@ -109,307 +178,526 @@ function togglePlay() {
 }
 function tick() {
   if (!play.on) return;
-  const events = E.step(state);
+  E.step(state);
   play.left--;
-  for (const e of events) if (e.kind === 'order') { toast(e.msg.split(':')[0]); break; }
   save(); render();
-  if (play.left <= 0) { play.on = false; toast('4 weeks done. See Orders and Suppliers.'); render(); return; }
-  play.timer = setTimeout(tick, matchMedia('(prefers-reduced-motion: reduce)').matches ? 60 : 260);
+  if (play.left <= 0) { play.on = false; toast('4 weeks done. Open Orders to see every grouped order.'); render(); return; }
+  play.timer = setTimeout(tick, reduce.matches ? 60 : 280);
+}
+
+// ---------- shared calculations ----------
+let previewCache = { rev: -1, map: null };
+function previews() {
+  if (previewCache.rev === state.rev && previewCache.now === state.now) return previewCache.map;
+  const map = new Map();
+  for (const s of state.suppliers) {
+    const at = E.nextRunDate(s, state.now);
+    map.set(s.id, { at, run: E.planRun(structuredClone(state), s, at) });
+  }
+  previewCache = { rev: state.rev, now: state.now, map };
+  return map;
+}
+function relDay(t) {
+  const d = Math.round((t - state.now) / E.DAY);
+  return d === 0 ? 'today' : d === 1 ? 'tomorrow' : d === -1 ? 'yesterday' : d > 0 ? `in ${d} days` : `${-d} days ago`;
+}
+const cycleText = (c) => (c === 7 ? 'weekly' : c === 14 ? 'every 2 weeks' : 'monthly');
+const groupName = { all: 'All', low: 'Low', star: 'Stars', steady: 'Steady', slow: 'Slow', dead: 'Dead', loser: 'Losing money' };
+function stockState(p, t, grp) {
+  if (E.COVER[grp] === 0) return 'off';
+  return p.stock <= p.min ? 'bad' : p.stock < t.rp ? 'warn' : 'ok';
+}
+function daysChip(p, t, grp) {
+  if (E.COVER[grp] === 0) return h('span', { class: 'chip', text: 'not reordered' });
+  if (!isFinite(t.daysLeft)) return h('span', { class: 'chip', text: 'no sales' });
+  const d = Math.floor(t.daysLeft), st = stockState(p, t, grp);
+  return h('span', { class: 'chip ' + st, text: d <= 0 ? 'sold out' : `${d} day${d === 1 ? '' : 's'}` });
 }
 
 // ---------- screens ----------
 const SCREENS = {
   home() {
     const m = E.cashMeter(state);
-    const al = E.alerts(state);
-    const total = Math.max(1, m.total);
-    const seg = (v, cls) => h('span', { class: cls, style: { width: (v / total) * 100 + '%' } });
+    const parts = [['healthy', 'Selling well', 'bg-ok'], ['slow', 'Slow', 'bg-slow'], ['dead', 'Dead stock', 'bg-dead'], ['loser', 'Losing money', 'bg-loser']];
     const weeks = state.weeks.slice(-8);
     const maxLost = Math.max(1, ...weeks.map((w) => w.lost));
-    return h('div', null,
-      h('h1', { text: 'Never too little, never too much.' }),
-      h('p', { class: 'sub', text: `${state.products.length} handcrafted products · ${state.suppliers.length} artisan suppliers · autopilot ${state.settings.autopilot ? 'ON' : 'OFF'}` }),
-      h('div', { class: 'grid two' },
-        h('section', { class: 'card' },
-          h('h2', { text: 'Cash sitting in stock' }),
-          h('div', { class: 'meter-big num', text: rs(m.total) }),
-          h('div', { class: 'stack', role: 'img', 'aria-label': 'Stock value split' },
-            seg(m.healthy, 'bg-ok'), seg(m.slow, 'bg-slow'), seg(m.dead, 'bg-dead'), seg(m.loser, 'bg-loser')),
-          h('div', { class: 'legend' },
-            h('span', null, h('i', { class: 'bg-ok' }), `Selling well ${rs(m.healthy)}`),
-            h('span', null, h('i', { class: 'bg-slow' }), `Slow ${rs(m.slow)}`),
-            h('span', null, h('i', { class: 'bg-dead' }), `Dead ${rs(m.dead)}`),
-            h('span', null, h('i', { class: 'bg-loser' }), `Losing money ${rs(m.loser)}`)),
-          h('p', { class: 'small', style: { marginBottom: '0' } },
-            h('b', { text: `${rs(m.freeable)} can be freed. ` }),
-            h('button', { class: 'linkbtn', text: 'See hamper ideas', onclick: () => go('ideas') }),
-            h('span', { class: 'muted', text: ` · ${rs(m.onOrder)} on the way` }))),
-        h('section', { class: 'card play' },
-          h('h2', { text: play.on ? `Autopilot running… ${play.total - play.left} of ${play.total} days` : 'Watch WOKO run the shop' }),
-          h('p', { class: 'muted small', style: { margin: 0 }, text: 'It sells, groups orders per supplier, sends them, receives goods and learns delivery times. No one touches anything.' }),
-          play.on ? h('div', { class: 'progress' }, h('span', { style: { transform: `scaleX(${(play.total - play.left) / play.total})` } })) : null,
-          h('div', { class: 'btns' },
-            h('button', { class: 'bx bx-slide', onclick: togglePlay }, icon(play.on ? 'pause' : 'play', 'ic fill'), h('span', { text: play.on ? 'Pause' : 'Play 4 weeks' })),
-            state.tally.days ? h('button', { class: 'bx bx-fill', onclick: () => go('orders') }, h('span', { text: 'See orders' })) : null))),
-      h('div', { class: 'section kpis' },
-        kpi(al.filter((a) => a.level === 'bad').length, 'products at or below minimum'),
-        kpi(state.pos.filter((p) => p.status === 'sent').length, 'orders on the way'),
-        kpi(state.tally.autoSent, 'orders sent by autopilot'),
-        kpi(rs(state.tally.saved), 'saved via bulk discounts')),
-      h('div', { class: 'grid two section' },
-        h('section', { class: 'card' },
-          h('h2', { text: 'Needs attention' }),
-          al.length ? h('ul', { class: 'alerts' }, al.slice(0, 7).map((a) => h('li', { class: a.level, text: a.msg })))
-            : h('p', { class: 'muted', text: 'All clear. Nothing below minimum.' })),
-        h('section', { class: 'card' },
-          h('h2', { text: weeks.length ? 'Missed sales per week' : 'What autopilot did' }),
-          weeks.length ? h('div', { class: 'bars' }, weeks.map((w, i) => h('div', { title: rs(w.lost) },
-            h('i', { style: { height: Math.max(3, (w.lost / maxLost) * 70) + 'px' } }), h('span', { text: 'W' + (i + 1) })))) : null,
-          weeks.length ? h('p', { class: 'small muted', text: 'Sales lost to sell-outs, falling as autopilot settles in.' }) : null,
-          state.log.length ? h('ul', { class: 'alerts', style: { marginTop: '10px' } }, state.log.slice(0, 6).map((e) => h('li', { class: e.kind, text: `${E.dateText(e.t)} · ${e.msg}` })))
-            : h('p', { class: 'muted', text: 'Press Play 4 weeks to watch it work.' }))));
+    return [
+      h('div', { class: 'head' },
+        h('div', null, h('h1', { text: 'Good stock, less cash stuck.' }),
+          h('p', { text: `${state.products.length} handcrafted products from ${state.suppliers.length} artisan suppliers. WOKO orders, groups and learns on its own.` }))),
+      h('div', { class: 'bento' },
+        h('section', { class: 'panel c8' },
+          h('p', { class: 'cash-line', text: 'Cash sitting on your shelves' }),
+          h('div', { class: 'cash-big' }, count('cash', m.total)),
+          h('div', { class: 'stack', role: 'img', 'aria-label': 'How the stock value splits' },
+            parts.map(([k, , cls]) => h('span', { class: cls, style: { flexGrow: String(Math.max(0.002, m[k] / Math.max(1, m.total))) } }))),
+          h('div', { class: 'split' }, parts.map(([k, label, cls]) =>
+            h('div', null, h('span', null, h('i', { class: cls }), label), h('b', null, count('cash-' + k, m[k]))))),
+          h('div', { class: 'cash-foot' },
+            h('span', null, h('b', null, count('free', m.freeable)), ' can be turned back into cash'),
+            h('button', { class: 'linkish', text: 'Hamper ideas', onclick: () => { ui.ideasTab = 'hampers'; go('ideas'); } }),
+            h('span', { class: 'muted', style: { marginLeft: 'auto' } }, count('onorder', m.onOrder), ' on the way'))),
+        h('section', { class: 'panel pilot c4 phone-first' },
+          h('h2', { text: play.on ? 'Autopilot is running the shop' : 'Watch WOKO run the shop' }),
+          h('p', { text: 'It sells, groups one order per supplier, sends it, receives goods and learns real delivery times. Nobody touches anything.' }),
+          play.on || state.tally.days ? h('div', null,
+            h('div', { class: 'meter' }, h('span', { style: { transform: `scaleX(${play.on ? (play.total - play.left) / play.total : 1})` } })),
+            h('div', { class: 'days', style: { marginTop: '8px' }, text: play.on ? `Day ${play.total - play.left} of ${play.total}` : `${state.tally.days} days simulated` })) : null,
+          h('div', { class: 'row' },
+            h('button', { class: 'primary', onclick: togglePlay }, icon(play.on ? 'pause' : 'play', 'ic solid'), play.on ? 'Pause' : state.tally.days ? 'Play 4 more weeks' : 'Play 4 weeks'),
+            state.tally.days && !play.on ? h('button', { class: 'ghost', onclick: () => go('orders') }, 'See orders', icon('arrow', 'ic sm')) : null)),
+        h('section', { class: 'panel flush c12' }, h('div', { class: 'kpis' },
+          kpi('Orders on the way', count('k1', state.pos.filter((p) => p.status === 'sent').length, String)),
+          kpi('Sent by autopilot', count('k2', state.tally.autoSent, String)),
+          kpi('Saved on bulk discounts', count('k3', state.tally.saved)),
+          kpi('Sales made (simulated)', count('k4', state.tally.revenue, lakh)))),
+        h('section', { class: 'panel c8' },
+          h('div', { class: 'sec-head' }, h('h2', { text: 'Next 7 days' }),
+            h('span', { class: 'muted small legend-wk' }, h('span', { class: 't-warn', text: '↑ ' }), 'order goes out · ', h('span', { class: 't-ok', text: '↓ ' }), 'goods arrive')),
+          weekAhead()),
+        h('section', { class: 'panel c4' }, h('div', { class: 'sec-head' }, h('h2', { text: 'Needs you' })), needsYou()),
+        h('section', { class: 'panel c7' },
+          h('div', { class: 'sec-head' }, h('h2', { text: 'What autopilot did' }), state.log.length ? h('span', { class: 'muted', text: `${state.log.length} events` }) : null),
+          feed()),
+        h('section', { class: 'panel c5' },
+          h('div', { class: 'sec-head' }, h('h2', { text: 'Sales lost to sell-outs' }), weeks.length ? h('span', { class: 'muted', text: 'per week' }) : null),
+          weeks.length ? h('div', { class: 'chart' }, weeks.map((w, i) => h('div', null,
+            h('em', { text: w.lost >= 1000 ? '₹' + Math.round(w.lost / 1000) + 'k' : rs(w.lost) }),
+            h('i', { style: { height: Math.max(4, (w.lost / maxLost) * 100) + '%', animationDelay: i * 40 + 'ms' } }),
+            h('span', { text: 'W' + (i + 1) }))))
+            : h('div', { class: 'empty' }, icon('info'), 'Play autopilot to watch this fall week by week.'))),
+    ];
   },
 
   products() {
     const g = E.classify(state);
-    const counts = { all: state.products.length };
-    for (const k of Object.values(g)) counts[k] = (counts[k] || 0) + 1;
-    const list = h('div', { class: 'list cols' });
-    const fill = () => {
-      const q = filter.q.trim().toLowerCase();
-      const items = state.products
-        .filter((p) => (filter.g === 'all' || g[p.id] === filter.g) && (!q || p.name.toLowerCase().includes(q) || E.sup(state, p.sup).name.toLowerCase().includes(q)))
-        .map((p) => ({ p, t: E.targets(state, p, g[p.id]) }))
-        .sort((a, b) => (E.COVER[g[a.p.id]] === 0) - (E.COVER[g[b.p.id]] === 0) || a.t.daysLeft - b.t.daysLeft);
-      list.replaceChildren(...items.map(({ p, t }) => productRow(p, t, g[p.id])));
-      if (!items.length) list.append(h('p', { class: 'muted', text: 'No products match.' }));
-    };
-    fill();
-    const groups = ['all', 'star', 'steady', 'slow', 'dead', 'loser'];
-    const names = { all: 'All', star: 'Stars', steady: 'Steady', slow: 'Slow', dead: 'Dead', loser: 'Losing money' };
-    return h('div', null,
-      h('h1', { text: 'Products' }),
-      h('p', { class: 'sub', text: 'Sorted by days of stock left. The dark line on each bar is the danger line.' }),
-      h('div', { class: 'tools' },
-        h('input', { id: 'search', class: 'search', type: 'search', placeholder: 'Search product or supplier', value: filter.q, maxlength: 60, autocomplete: 'off', 'aria-label': 'Search products',
-          oninput: (e) => { filter.q = e.target.value.slice(0, 60); fill(); } }),
-        h('div', { class: 'bx-seg', role: 'group', 'aria-label': 'Filter by group' }, groups.map((k) =>
-          h('button', { 'aria-pressed': String(filter.g === k), text: `${names[k]} ${counts[k] || 0}`, onclick: () => { filter.g = k; render(); } })))),
-      list);
+    const counts = { all: state.products.length, low: 0 };
+    for (const p of state.products) {
+      counts[g[p.id]] = (counts[g[p.id]] || 0) + 1;
+      if (E.COVER[g[p.id]] > 0 && p.stock <= p.min) counts.low++;
+    }
+    const q = ui.q.trim().toLowerCase();
+    let rows = state.products
+      .filter((p) => (ui.g === 'all' || (ui.g === 'low' ? E.COVER[g[p.id]] > 0 && p.stock <= p.min : g[p.id] === ui.g)))
+      .filter((p) => !q || p.name.toLowerCase().includes(q) || E.sup(state, p.sup).name.toLowerCase().includes(q))
+      .map((p) => ({ p, t: E.targets(state, p, g[p.id]), grp: g[p.id] }));
+    const key = {
+      days: (r) => (E.COVER[r.grp] === 0 ? 1e9 : isFinite(r.t.daysLeft) ? r.t.daysLeft : 1e8),
+      name: (r) => r.p.name, stock: (r) => r.p.stock / Math.max(1, r.t.S), profit: (r) => E.unitProfit(r.p), coming: (r) => r.p.onOrder,
+    }[ui.sort];
+    rows.sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * ui.dir; });
+    const list = wide.matches ? productTable(rows) : h('div', { class: 'rows' }, rows.map(productRow));
+    return [
+      h('div', { class: 'head' }, h('div', null, h('h1', { text: 'Products' }),
+        h('p', { text: 'Each bar is stock against the level WOKO aims for. The dark tick is the danger line.' }))),
+      h('div', { class: 'toolbar' },
+        h('label', { class: 'search' }, icon('search', 'ic sm'),
+          h('input', { id: 'search', type: 'search', placeholder: 'Search a product or supplier', value: ui.q, maxlength: 60, autocomplete: 'off', 'aria-label': 'Search products',
+            oninput: (e) => { ui.q = e.target.value.slice(0, 60); render(); } })),
+        h('div', { class: 'seg', role: 'group', 'aria-label': 'Filter' }, ['all', 'low', 'star', 'steady', 'slow', 'dead', 'loser'].map((k) =>
+          h('button', { 'aria-pressed': String(ui.g === k), onclick: () => { ui.g = k; render(); } }, groupName[k], h('b', { text: String(counts[k] || 0) })))),
+        h('span', { class: 'count', text: `${rows.length} shown` })),
+      rows.length ? list : h('div', { class: 'panel empty' }, icon('search'), 'No products match. Clear the search or pick All.'),
+    ];
   },
 
   orders() {
-    const open = state.pos.filter((p) => ['ready', 'held', 'sent'].includes(p.status)).sort((a, b) => b.date - a.date);
-    const done = state.pos.filter((p) => p.status === 'received').sort((a, b) => b.got - a.got).slice(0, 6);
-    const skipped = state.pos.filter((p) => p.status === 'skip').sort((a, b) => b.date - a.date).slice(0, 4);
-    const runs = state.suppliers.map((s) => ({ s, at: E.nextRunDate(s, state.now) })).sort((a, b) => a.at - b.at);
-    return h('div', null,
-      h('h1', { text: 'Orders' }),
-      h('p', { class: 'sub', text: 'One grouped order per supplier, on that supplier\'s own cycle. Never one product at a time.' }),
-      h('div', { class: 'grid two' },
-        h('section', null,
-          h('h2', { text: `Open orders (${open.length})` }),
-          open.length ? h('div', { class: 'grid' }, open.map(poCard)) : h('p', { class: 'muted card', text: 'No open orders. Play 4 weeks on Home to see autopilot order.' }),
-          done.length ? h('div', { class: 'section' }, h('h2', { text: 'Recently received' }), h('div', { class: 'grid' }, done.map(poCard))) : null,
-          skipped.length ? h('div', { class: 'section' }, h('h2', { text: 'Runs skipped (saved a tiny order)' }),
-            h('ul', { class: 'alerts card' }, skipped.map((p) => h('li', { class: 'skip', text: `${E.dateText(p.date)} · ${E.sup(state, p.sup).name}: ${p.reason}` })))) : null),
-        h('section', null,
-          h('h2', { text: 'Next order runs' }),
-          h('div', { class: 'runs' }, runs.map(({ s, at }) => {
-            const preview = E.planRun(structuredClone(state), s, at);
-            const cyc = s.cycle === 7 ? 'weekly' : s.cycle === 14 ? 'every 2 weeks' : 'monthly';
-            return h('div', { class: 'card run' },
-              h('div', null, h('b', { text: s.name }), h('div', { class: 'small muted', text: `${E.dateText(at)} · ${cyc} · min ${rs(s.mov)}` })),
-              h('button', { class: 'bx bx-fill small', onclick: () => orderNow(s) }, h('span', { text: 'Order now' })),
-              h('div', { class: 'small', style: { gridColumn: '1 / -1' }, text: preview.status === 'skip' ? `Likely skip: ${preview.reason}` : `About ${preview.lines.filter((l) => !l.held).length} products, ${rs(preview.net)}` }));
-          })))));
+    const pv = previews();
+    const runs = state.suppliers.map((s) => ({ s, ...pv.get(s.id) })).sort((a, b) => a.at - b.at);
+    const ready = state.pos.filter((p) => p.status === 'ready' || p.status === 'held').sort((a, b) => b.date - a.date);
+    const way = state.pos.filter((p) => p.status === 'sent').sort((a, b) => a.arrive - b.arrive);
+    const done = state.pos.filter((p) => p.status === 'received').sort((a, b) => b.got - a.got).slice(0, 10);
+    const skipped = state.pos.filter((p) => p.status === 'skip').length;
+    const cols = [
+      { id: 'next', title: 'Next runs', short: 'Next', n: runs.length, body: runs.map(runCard), foot: skipped ? h('p', { class: 'note', text: `${skipped} tiny order${skipped > 1 ? 's' : ''} skipped so far: nothing urgent, below the supplier's minimum.` }) : null },
+      { id: 'ready', title: 'To send', n: ready.length, body: ready.length ? ready.map(poCard) : h('p', { class: 'note', text: state.settings.autopilot ? 'Autopilot sends orders the moment they are made.' : 'Orders wait here while autopilot is off.' }) },
+      { id: 'way', title: 'On the way', short: 'Coming', n: way.length, body: way.length ? way.map(poCard) : h('p', { class: 'note', text: 'Nothing in transit.' }) },
+      { id: 'done', title: 'Received', n: done.length, body: done.length ? done.map(poCard) : h('p', { class: 'note', text: 'Deliveries land here. Play autopilot to see some.' }) },
+    ];
+    if (!wide.matches && !cols.find((c) => c.id === ui.ordersTab)) ui.ordersTab = 'next';
+    return [
+      h('div', { class: 'head' }, h('div', null, h('h1', { text: 'Orders' }),
+        h('p', { text: 'One grouped order per supplier, on that supplier\'s own cycle. Tap any order for the WhatsApp message and call script.' }))),
+      wide.matches ? null : h('div', { class: 'toolbar' }, h('div', { class: 'seg', role: 'group', 'aria-label': 'Order stage' }, cols.map((c) =>
+        h('button', { 'aria-pressed': String(ui.ordersTab === c.id), onclick: () => { ui.ordersTab = c.id; render(); } }, c.short || c.title, h('b', { text: String(c.n) }))))),
+      h('div', { class: 'board' }, cols.map((c) => h('section', { class: 'col' + (ui.ordersTab === c.id ? ' show' : '') },
+        h('header', null, c.title, h('span', { text: String(c.n) })), c.body, c.foot))),
+    ];
   },
 
   suppliers() {
     const cards = E.scorecard(state);
-    return h('div', null,
-      h('h1', { text: 'Suppliers' }),
-      h('p', { class: 'sub', text: 'Set each delivery time once. WOKO measures every delivery and switches to the real number after 3. Lock to keep yours.' }),
-      h('div', { class: 'list cols' }, cards.map((c, i) => supplierCard(c, i))));
+    const key = { score: (c) => -c.score, name: (c) => c.s.name, ontime: (c) => -c.onTime, lead: (c) => c.lead.days }[ui.sSort];
+    cards.sort((a, b) => { const x = key(a), y = key(b); return x < y ? -1 : x > y ? 1 : 0; });
+    return [
+      h('div', { class: 'head' }, h('div', null, h('h1', { text: 'Suppliers' }),
+        h('p', { text: 'You set each delivery time once. WOKO measures every delivery and switches to the real number after three. Tap a supplier to edit.' }))),
+      wide.matches ? supplierTable(cards) : h('div', { class: 'rows' }, cards.map(supplierRow)),
+    ];
   },
 
   ideas() {
-    const fest = E.festivalPlan(state);
-    const hs = E.hampers(state);
-    return h('div', null,
-      h('h1', { text: 'Ideas that free cash' }),
-      h('p', { class: 'sub', text: 'Festival pre-buy deadlines from real delivery times, and hampers that turn stuck stock into sales.' }),
-      h('div', { class: 'grid two' },
-        h('section', null, h('h2', { text: 'Festival pre-buy planner' }),
-          h('div', { class: 'grid' }, fest.map((f) => h('div', { class: 'card fest' },
-            h('div', { class: 'row between' }, h('b', { text: f.name }), h('span', { class: 'small muted', text: E.dateText(f.date, { day: 'numeric', month: 'short', year: 'numeric' }) })),
-            f.bySup.slice(0, 4).map((x) => h('div', { class: 'line' },
-              h('span', { text: `${x.s.name}: +${x.extra} pcs extra` }),
-              h('span', { class: x.daysLeft < 0 ? 'late' : x.daysLeft <= 7 ? 'soon' : 'small', text: x.daysLeft < 0 ? 'too late' : x.daysLeft === 0 ? 'order today' : `order by ${E.dateText(x.orderBy)}` }))))))),
-        h('section', null, h('h2', { text: 'Hamper maker' }),
-          h('div', { class: 'grid' }, hs.map((x) => h('div', { class: 'card hamper' },
-            h('div', { class: 'row between' }, h('b', { text: `${x.lead.name} hamper` }), h('span', { class: 'pill g-star', text: `${rs(x.price)}` })),
-            h('div', { class: 'items' }, x.items.map((q, i) => h('span', { class: i === 0 ? 'lead' : null, text: q.name }))),
-            h('div', { class: 'small muted', text: `Profit ${rs(x.profit)} each (full price ${rs(x.full)}) · can make ${x.can} · frees ${rs(x.freed)}` })))))));
+    return [
+      h('div', { class: 'head' }, h('div', null, h('h1', { text: 'Ideas that free cash' }),
+        h('p', { text: 'Order-by dates for every festival, worked out from real delivery times, and hampers that turn stuck stock into sales.' })),
+        h('div', { class: 'seg', role: 'group', 'aria-label': 'Idea' },
+          [['fest', 'Festival planner'], ['hampers', 'Hamper maker']].map(([k, t]) =>
+            h('button', { 'aria-pressed': String(ui.ideasTab === k), text: t, onclick: () => { ui.ideasTab = k; render(); } })))),
+      ui.ideasTab === 'fest' ? festivals() : hampers(),
+    ];
   },
 
   settings() {
     const st = state.settings;
-    return h('div', null,
-      h('h1', { text: 'Settings' }),
-      h('p', { class: 'sub', text: 'Autopilot runs on its own. These are the only guard rails, kept tiny on purpose.' }),
-      h('div', { class: 'grid' },
-        h('section', { class: 'card' },
-          h('label', { class: 'row between' },
-            h('span', null, h('b', { text: 'Autopilot' }), h('div', { class: 'small muted', text: 'Sends grouped orders without asking. Off = orders wait for you.' })),
+    return [
+      h('div', { class: 'head' }, h('div', null, h('h1', { text: 'Settings' }),
+        h('p', { text: 'Autopilot runs on its own. These are the only guard rails, kept tiny on purpose.' }))),
+      h('div', { class: 'settings' },
+        h('section', { class: 'panel' },
+          h('label', { class: 'switch-row' },
+            h('span', null, h('b', { text: 'Autopilot' }), h('small', { text: 'Sends grouped orders without asking. Off means orders wait for you under Orders → To send.' })),
             h('input', { type: 'checkbox', class: 'bx-toggle', checked: st.autopilot, 'aria-label': 'Autopilot', onchange: (e) => { st.autopilot = e.target.checked; toast(st.autopilot ? 'Autopilot on' : 'Autopilot off'); changed(); } })),
-          h('div', { class: 'edit' },
-            h('label', null, 'Weekly cash cap ₹', num(st.weekCap, 10000, 5000000, (v) => { st.weekCap = v; changed(); }, 10000)),
-            h('label', null, 'Hold an order line if over', num(st.spikeX, 2, 10, (v) => { st.spikeX = v; changed(); }), '× normal'))),
-        h('section', { class: 'card' },
-          h('b', { text: 'Never ordered, by design' }),
-          h('p', { class: 'small muted', text: 'Products that lose money and dead stock (no sale in 60 days) are never reordered. WOKO suggests hampers to clear them.' })),
-        h('section', { class: 'card' },
-          h('b', { text: 'Demo data' }),
-          h('p', { class: 'small muted', text: 'All products, suppliers and numbers here are made up for the demo and stay only in this browser.' }),
-          h('div', { class: 'btns' },
-            h('button', { class: 'bx bx-fill', onclick: () => { if (play.on) togglePlay(); state = E.createState(); save(); toast('Demo reset'); go('home'); } }, h('span', { text: 'Reset demo' })),
-            h('a', { class: 'bx bx-fill', href: 'about.html', target: '_blank', rel: 'noopener noreferrer' }, h('span', { text: "What's inside" }))))));
+          h('div', { class: 'form' },
+            field('Weekly cash cap', 'Orders past this in 7 days wait for you', num(st.weekCap, 10000, 5000000, (v) => { st.weekCap = v; changed(); }, 10000)),
+            field('Hold a line above', 'Times its normal order size; catches crazy spikes', num(st.spikeX, 2, 10, (v) => { st.spikeX = v; changed(); })))),
+        h('section', { class: 'panel' }, h('b', { text: 'Never ordered, by design' }),
+          h('p', { class: 'small muted', style: { margin: '6px 0 0' }, text: 'Products that lose money and dead stock (no sale in 60 days) are never reordered. Hamper maker helps clear them.' })),
+        h('section', { class: 'panel' }, h('b', { text: 'Demo data' }),
+          h('p', { class: 'small muted', style: { margin: '6px 0 12px' }, text: 'Every product, supplier and number here is made up for the demo and stays only in this browser.' }),
+          h('div', { class: 'actions' },
+            h('button', { class: 'ghost', onclick: () => { if (play.on) togglePlay(); state = E.createState(); lastNum.clear(); lastBar.clear(); seenLog.clear(); side = null; save(); toast('Demo reset to day one'); go('home'); } }, 'Reset demo'),
+            h('a', { class: 'ghost', href: 'about.html', target: '_blank', rel: 'noopener noreferrer' }, "What's inside", icon('arrow', 'ic sm'))))),
+    ];
   },
 };
 
-// ---------- pieces ----------
-function kpi(value, label) {
-  return h('div', { class: 'kpi' }, h('b', { text: String(value) }), h('span', { text: label }));
+// ---------- home pieces ----------
+function kpi(label, value) { return h('div', { class: 'kpi' }, h('span', { text: label }), h('b', null, value)); }
+function weekAhead() {
+  const pv = previews();
+  const days = Array.from({ length: 7 }, (_, k) => ({ t: state.now + k * E.DAY, ev: [] }));
+  for (const s of state.suppliers) {
+    const { at } = pv.get(s.id);
+    const d = days.find((x) => x.t === at);
+    if (d) d.ev.push({ kind: 'out', text: s.name, id: s.id });
+  }
+  for (const po of state.pos) if (po.status === 'sent') {
+    const d = days.find((x) => po.arrive >= x.t && po.arrive < x.t + E.DAY);
+    if (d) d.ev.push({ kind: 'in', text: E.sup(state, po.sup).name, po: po.id });
+  }
+  return h('div', { class: 'week' }, days.map((d, i) => h('div', { class: 'day' + (i === 0 ? ' today-col' : '') },
+    h('header', null, h('span', { text: i === 0 ? 'Today' : E.dateText(d.t, { weekday: 'short' }) }), h('b', { text: E.dateText(d.t, { day: 'numeric' }) })),
+    d.ev.length ? d.ev.map((e) => h('button', { class: 'ev ' + e.kind, title: e.text,
+      onclick: () => (e.po ? openSide({ type: 'po', id: e.po }) : openSide({ type: 'supplier', id: e.id })) },
+      icon(e.kind === 'out' ? 'send' : 'inbox'), h('span', { text: e.text.split(' ')[0] })))
+      : h('span', { class: 'empty-day', text: 'Quiet day' }))));
 }
+function needsYou() {
+  const g = E.classify(state);
+  const low = state.products.filter((p) => E.COVER[g[p.id]] > 0 && p.stock <= p.min);
+  const lowNoOrder = low.filter((p) => !p.onOrder);
+  const ready = state.pos.filter((p) => p.status === 'ready');
+  const held = state.pos.filter((p) => p.status === 'held');
+  const late = state.pos.filter((po) => po.status === 'sent' && state.now - po.sent > E.leadUsed(E.sup(state, po.sup)).days * E.DAY);
+  const early = state.suppliers.map((s) => ({ s, p: E.needsEarly(state, s, state.now) })).filter((x) => x.p);
+  const items = [];
+  if (low.length) items.push({ n: low.length, lvl: 'bad', t: 'Products at their minimum', sub: lowNoOrder.length ? `${lowNoOrder.length} go in the next order run` : 'Refills already on the way', go: () => go('products', { g: 'low' }) });
+  if (ready.length) items.push({ n: ready.length, lvl: 'warn', t: 'Orders ready to send', sub: 'WhatsApp message is prepared', go: () => { ui.ordersTab = 'ready'; go('orders'); } });
+  if (held.length) items.push({ n: held.length, lvl: 'warn', t: 'Orders held by a guard rail', sub: 'Cash cap or a spike', go: () => { ui.ordersTab = 'ready'; go('orders'); } });
+  if (late.length) items.push({ n: late.length, lvl: 'bad', t: 'Deliveries running late', sub: late.map((p) => E.sup(state, p.sup).name).slice(0, 2).join(', '), go: () => { ui.ordersTab = 'way'; go('orders'); } });
+  if (early.length) items.push({ n: early.length, lvl: 'warn', t: 'Runs brought forward', sub: `${early[0].p.name} would sell out first`, go: () => { ui.ordersTab = 'next'; go('orders'); } });
+  if (!items.length) return h('div', { class: 'empty' }, icon('check'), 'Nothing needs you. Autopilot has it.');
+  return h('ul', { class: 'todo' }, items.map((x) => h('li', null,
+    h('span', { class: 'badge ' + x.lvl, text: String(x.n) }),
+    h('span', { class: 't' }, x.t, h('small', { text: x.sub })),
+    h('button', { class: 'ghost icon', 'aria-label': 'Open: ' + x.t, onclick: x.go }, icon('arrow', 'ic sm')))));
+}
+function feed() {
+  if (!state.log.length) return h('div', { class: 'empty' }, icon('play'), 'Press Play 4 weeks to watch orders go out and goods come in.');
+  const ico = { order: 'send', in: 'inbox', skip: 'skip', held: 'alert', out: 'alert' };
+  return h('ul', { class: 'feed' }, state.log.slice(0, 8).map((e) => {
+    const k = e.t + '|' + e.msg;
+    const fresh = !seenLog.has(k);
+    seenLog.add(k);
+    return h('li', { class: e.kind + (fresh && state.tally.days ? ' enter' : '') },
+      h('span', { class: 'dot' }, icon(ico[e.kind] || 'info', 'ic sm')),
+      h('span', null, e.msg, h('small', { text: E.dateText(e.t) })));
+  }));
+}
+
+// ---------- products ----------
+function sortHead(label, k, right, extra) {
+  const on = ui.sort === k;
+  return h('th', { class: [right ? 'r' : '', extra || ''].join(' ').trim() || null }, h('button', { 'aria-sort': on ? (ui.dir > 0 ? 'ascending' : 'descending') : null,
+    onclick: () => { if (ui.sort === k) ui.dir = -ui.dir; else { ui.sort = k; ui.dir = k === 'profit' || k === 'coming' ? -1 : 1; } render(); } },
+  label, on ? h('span', { text: ui.dir > 0 ? '↑' : '↓' }) : icon('sort', 'ic sm')));
+}
+function productTable(rows) {
+  const pv = previews();
+  return h('div', { class: 'panel flush' }, h('table', { class: 'tbl' },
+    h('thead', null, h('tr', null, sortHead('Product', 'name'), h('th', { class: 'opt' }, h('span', { text: 'Group' })), sortHead('Stock', 'stock'),
+      sortHead('Lasts', 'days'), sortHead('Coming', 'coming', true, 'opt'), sortHead('Profit / sale', 'profit', true), h('th', { class: 'opt' }, h('span', { text: 'Next order' })))),
+    h('tbody', null, rows.map(({ p, t, grp }) => {
+      const s = E.sup(state, p.sup);
+      const stopped = E.COVER[grp] === 0;
+      const up = E.unitProfit(p);
+      return h('tr', { class: side && side.type === 'product' && side.id === p.id ? 'sel' : null, tabindex: 0,
+        onclick: () => openSide({ type: 'product', id: p.id }), onkeydown: (e) => { if (e.key === 'Enter') openSide({ type: 'product', id: p.id }); } },
+      h('td', null, h('div', { class: 'pname', text: p.name }), h('div', { class: 'psub', text: s.name })),
+      h('td', { class: 'opt' }, h('span', { class: 'pill g-' + grp }, h('i'), groupName[grp] || grp)),
+      h('td', null, h('div', { class: 'stockcell' }, h('span', { class: 'small', text: `${p.stock} in stock` }), h('span', { class: 'small muted', text: stopped ? '' : `aim ${t.S}` }),
+        bar('p' + p.id, p.stock / Math.max(1, t.S), stockState(p, t, grp), stopped ? null : t.rp / Math.max(1, t.S), true))),
+      h('td', null, daysChip(p, t, grp)),
+      h('td', { class: 'r opt', text: p.onOrder ? String(p.onOrder) : '·' }),
+      h('td', { class: 'r' }, h('b', { class: up <= 0 ? 't-bad' : null, text: rs(up) })),
+      h('td', { class: 'small muted opt', text: stopped ? 'Stopped' : E.dateText(pv.get(s.id).at) }));
+    }))));
+}
+function productRow({ p, t, grp }) {
+  const s = E.sup(state, p.sup);
+  const stopped = E.COVER[grp] === 0;
+  return h('button', { class: 'prow', onclick: () => openSide({ type: 'product', id: p.id }) },
+    h('div', { style: { minWidth: '0' } }, h('div', { class: 'pname', text: p.name }),
+      h('div', { class: 'psub', text: `${s.name} · ${p.stock} in stock${p.onOrder ? ` · ${p.onOrder} coming` : ''}` })),
+    daysChip(p, t, grp),
+    bar('p' + p.id, p.stock / Math.max(1, t.S), stockState(p, t, grp), stopped ? null : t.rp / Math.max(1, t.S), true));
+}
+
+// ---------- orders ----------
+function runCard({ s, at, run }) {
+  const n = run.lines.filter((l) => !l.held).length;
+  return h('div', { class: 'card', role: 'button', tabindex: 0, onclick: () => openSide({ type: 'supplier', id: s.id }) },
+    h('div', { class: 'l1' }, h('span', { text: `${E.dateText(at)} · ${relDay(at)}` }), h('span', { text: cycleText(s.cycle) })),
+    h('div', { class: 'l2', text: s.name }),
+    h('div', { class: 'l3', text: run.status === 'skip' ? 'Probably skipped: nothing urgent' : `About ${n} products · ${rs(run.net)}` }),
+    h('div', { class: 'act' }, h('button', { class: 'ghost sm', onclick: (e) => { e.stopPropagation(); orderNow(s); } }, 'Order now')));
+}
+function poCard(po) {
+  const s = E.sup(state, po.sup);
+  const n = po.lines.filter((l) => !l.held).length;
+  const when = po.status === 'sent' ? `due ${E.dateText(po.arrive)} · ${relDay(po.arrive)}` : po.status === 'received' ? `arrived ${E.dateText(po.got)} in ${Math.round((po.got - po.sent) / E.DAY)} days` : `made ${E.dateText(po.date)}`;
+  const tags = [po.early && 'brought forward', po.discount && `${s.tier.pct}% bulk off`, po.manual && 'by hand', po.status === 'held' && 'held', po.lines.some((l) => l.topUp) && 'topped up'].filter(Boolean);
+  return h('button', { class: 'card' + (side && side.type === 'po' && side.id === po.id ? ' sel' : ''), onclick: () => openSide({ type: 'po', id: po.id }) },
+    h('div', { class: 'l1' }, h('span', { text: po.id }), h('span', { text: when })),
+    h('div', { class: 'l2', text: s.name }),
+    h('div', { class: 'l3', text: `${n} products · ${rs(po.net)}` }),
+    tags.length ? h('div', { class: 'tags' }, tags.map((t) => h('span', { text: t }))) : null);
+}
+function orderNow(s) {
+  const run = E.placeRun(state, s, state.now, { manual: true });
+  toast(run.status === 'skip' ? `${s.name}: nothing needed right now` : run.status === 'sent' ? `${run.id} sent to ${s.name}` : `${run.id} ready to send`);
+  if (run.status !== 'skip') { ui.ordersTab = run.status === 'sent' ? 'way' : 'ready'; side = { type: 'po', id: run.id }; }
+  changed();
+}
+function copy(text) {
+  if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast('Copied. Paste it in WhatsApp.'), () => toast('This browser blocked copying'));
+  else toast('Copying is not available here');
+}
+
+// ---------- suppliers ----------
+function supplierTable(cards) {
+  const head = (label, k, right, extra) => h('th', { class: [right ? 'r' : '', extra || ''].join(' ').trim() || null }, k ? h('button', { 'aria-sort': ui.sSort === k ? 'ascending' : null, onclick: () => { ui.sSort = k; render(); } }, label, icon('sort', 'ic sm')) : h('span', { text: label }));
+  return h('div', { class: 'panel flush' }, h('table', { class: 'tbl' },
+    h('thead', null, h('tr', null, head('Supplier', 'name'), head('Score', 'score', true), head('On time', 'ontime', true), head('Promised / real', null, true), head('WOKO uses', 'lead', true), head('Orders', null, false, 'opt'), head('Capacity this month', null, false, 'opt'))),
+    h('tbody', null, cards.map((c) => {
+      const s = c.s, used = c.used / s.capacity;
+      return h('tr', { class: side && side.type === 'supplier' && side.id === s.id ? 'sel' : null, tabindex: 0,
+        onclick: () => openSide({ type: 'supplier', id: s.id }), onkeydown: (e) => { if (e.key === 'Enter') openSide({ type: 'supplier', id: s.id }); } },
+      h('td', null, h('div', { class: 'pname', text: s.name }), h('div', { class: 'psub', text: s.craft })),
+      h('td', { class: 'r' }, h('span', { class: 'chip ' + (c.score >= 80 ? 'ok' : c.score >= 60 ? 'warn' : 'bad'), text: String(c.score) })),
+      h('td', { class: 'r', text: pct(c.onTime) }),
+      h('td', { class: 'r', text: `${s.promised} / ${c.avg.toFixed(1)} d` }),
+      h('td', { class: 'r' }, h('b', { text: `${c.lead.days} days` })),
+      h('td', { class: 'small opt', text: `${cycleText(s.cycle)}, ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][s.day]}` }),
+      h('td', { class: 'opt' }, h('div', { class: 'stockcell' }, h('span', { class: 'small', text: `${c.used} of ${s.capacity}` }), h('span'),
+        bar('s' + s.id, used, used > 0.9 ? 'bad' : used > 0.7 ? 'warn' : 'ok', null, true))));
+    }))));
+}
+function supplierRow(c) {
+  const s = c.s;
+  return h('button', { class: 'prow', onclick: () => openSide({ type: 'supplier', id: s.id }) },
+    h('div', { style: { minWidth: '0' } }, h('div', { class: 'pname', text: s.name }),
+      h('div', { class: 'psub', text: `On time ${pct(c.onTime)} · WOKO uses ${c.lead.days} days · ${cycleText(s.cycle)}` })),
+    h('span', { class: 'chip ' + (c.score >= 80 ? 'ok' : c.score >= 60 ? 'warn' : 'bad'), text: String(c.score) }));
+}
+
+// ---------- ideas ----------
+function festivals() {
+  const list = E.festivalPlan(state);
+  if (!list.length) return h('div', { class: 'panel empty' }, 'No festivals left in the plan.');
+  return h('div', { class: 'cols-auto' }, list.map((f) => {
+    const urgent = f.bySup.filter((x) => x.daysLeft >= 0).sort((a, b) => a.daysLeft - b.daysLeft)[0];
+    return h('section', { class: 'panel fest' },
+      h('h2', { text: f.name }),
+      h('div', { class: 'when', text: `${E.dateText(f.date, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })} · ${relDay(f.date)}${urgent ? ` · first order ${relDay(urgent.orderBy)}` : ''}` }),
+      h('ul', null, f.bySup.slice(0, 5).map((x) => h('li', null,
+        h('span', null, x.s.name, h('span', { class: 'muted', text: ` +${x.extra} pcs` })),
+        h('span', { class: x.daysLeft < 0 ? 't-bad' : x.daysLeft <= 7 ? 't-warn' : 'muted', text: x.daysLeft < 0 ? 'missed' : x.daysLeft === 0 ? 'order today' : `by ${E.dateText(x.orderBy)}` })))));
+  }));
+}
+function hampers() {
+  const list = E.hampers(state);
+  if (!list.length) return h('div', { class: 'panel empty' }, icon('check'), 'No stuck stock worth bundling right now.');
+  return h('div', { class: 'cols-auto' }, list.map((x) => h('section', { class: 'panel hamper' },
+    h('div', { class: 'sec-head' }, h('h2', { text: `${x.lead.name} hamper` }), h('span', { class: 'price', text: rs(x.price) })),
+    h('div', { class: 'bundle' }, x.items.map((q, i) => h('span', { class: i === 0 ? 'lead' : null, text: q.name }))),
+    h('div', { class: 'facts' },
+      h('div', null, h('span', { text: 'Profit each' }), h('b', { text: rs(x.profit) })),
+      h('div', null, h('span', { text: 'Cash freed' }), h('b', { text: rs(x.freed) })),
+      h('div', null, h('span', { text: 'Can make' }), h('b', { text: String(x.can) })),
+      h('div', null, h('span', { text: 'Separately' }), h('b', { text: rs(x.full) }))))));
+}
+
+// ---------- side panel (laptop) / bottom sheet (phone) ----------
+function openSide(v) {
+  ui.showScript = false;
+  side = v;
+  render();
+}
+function closeSide() {
+  const el = document.getElementById('side');
+  el.classList.remove('open');
+  document.getElementById('scrim').classList.remove('open');
+  document.getElementById('app').classList.remove('has-side');
+  side = null;
+  setTimeout(() => { if (!side) { el.hidden = true; document.getElementById('scrim').hidden = true; render(); } }, reduce.matches ? 0 : 300);
+}
+function drawSide() {
+  const el = document.getElementById('side'), scrim = document.getElementById('scrim');
+  if (!side) return;
+  let body;
+  if (side.type === 'product') body = productDetail(E.prod(state, side.id));
+  else if (side.type === 'po') body = poDetail(state.pos.find((p) => p.id === side.id));
+  else body = supplierDetail(E.sup(state, side.id));
+  if (!body) { side = null; return; }
+  el.replaceChildren(h('div', { class: 'grab' }), body);
+  if (el.hidden) {
+    el.hidden = false; scrim.hidden = false;
+    requestAnimationFrame(() => requestAnimationFrame(() => { el.classList.add('open'); scrim.classList.add('open'); }));
+  }
+  document.getElementById('app').classList.toggle('has-side', big.matches);
+}
+function sideHead(title, sub) {
+  return h('div', { class: 'side-head' }, h('div', null, h('h3', { text: title }), sub ? h('p', { text: sub }) : null),
+    h('button', { class: 'ghost icon', 'aria-label': 'Close', onclick: closeSide }, icon('x')));
+}
+function fact(label, value) { return h('div', null, h('span', { text: label }), h('b', null, value)); }
+function field(label, sub, control) { return h('label', { class: 'field' }, h('span', null, label, sub ? h('small', { text: sub }) : null), control); }
 function num(value, min, max, onset, stepv = 1) {
   return h('input', { type: 'number', inputmode: 'numeric', value, min, max, step: stepv,
     onchange: (e) => { const v = Number(e.target.value); if (Number.isFinite(v)) onset(Math.min(max, Math.max(min, Math.round(v)))); else e.target.value = value; } });
 }
-function productRow(p, t, grp) {
-  const s = E.sup(state, p.sup);
-  const stopped = E.COVER[grp] === 0;
-  const ratio = Math.min(1, p.stock / Math.max(1, t.S));
-  const cls = stopped ? 'off' : p.stock <= p.min ? 'bad' : p.stock < t.rp ? 'warn' : 'ok';
-  const days = !isFinite(t.daysLeft) ? 'no recent sales' : `${Math.floor(t.daysLeft)} days left`;
-  return h('button', { class: 'bar-row', onclick: () => { sheetView = { type: 'product', id: p.id }; drawSheet(); } },
-    h('div', { style: { minWidth: '0' } }, h('div', { class: 'name', text: p.name }),
-      h('div', { class: 'meta' }, h('span', { class: `pill g-${grp}`, text: grp === 'loser' ? 'losing money' : grp }), ` ${s.name} · ${days}${p.onOrder ? ` · ${p.onOrder} coming` : ''}`)),
-    h('div', { class: 'n', text: `${p.stock} / ${stopped ? 0 : t.S}` }),
-    h('div', { class: 'track' },
-      h('span', { class: `fill ${cls}`, style: { transform: `scaleX(${ratio})` } }),
-      stopped ? null : h('span', { class: 'rp', style: { left: Math.min(100, (t.rp / Math.max(1, t.S)) * 100) + '%' } })));
-}
-function poCard(po) {
-  const s = E.sup(state, po.sup);
-  const msg = E.poMessage(state, po);
-  const statusText = { ready: 'ready to send', held: 'held', sent: `on the way · due ${E.dateText(po.arrive)}`, received: `received ${E.dateText(po.got)}` }[po.status] || po.status;
-  return h('div', { class: 'card po' },
-    h('div', { class: 'row between wrap' }, h('b', { text: `${po.id} · ${s.name}` }), h('span', { class: `pill s-${po.status}`, text: statusText })),
-    h('div', { class: 'small muted', text: `${E.dateText(po.date)}${po.early ? ' · brought forward' : ''}${po.manual ? ' · placed by hand' : ''} · ${rs(po.net)}${po.discount ? ` after ${rs(po.discount)} bulk discount` : ''}` }),
-    h('ul', null, po.lines.map((l) => h('li', { text: `${E.prod(state, l.pid).name} × ${l.qty}${l.held ? ' (held: unusual spike)' : l.topUp ? ' (top-up)' : l.critical ? ' (urgent)' : ''}` }))),
-    po.notes.length ? h('div', { class: 'notes' }, po.notes.map((n) => h('div', { text: n }))) : null,
-    po.status === 'received' ? null : h('div', { class: 'btns' },
-      h('button', { class: 'bx bx-fill small', onclick: () => copy(msg) }, h('span', { text: 'Copy WhatsApp text' })),
-      h('a', { class: 'bx bx-fill small', href: 'https://wa.me/?text=' + encodeURIComponent(msg), target: '_blank', rel: 'noopener noreferrer' }, h('span', { text: 'Open WhatsApp' })),
-      h('button', { class: 'bx bx-fill small', onclick: () => { sheetView = { type: 'call', id: po.id }; drawSheet(); } }, h('span', { text: 'Call script' })),
-      po.status === 'ready' || po.status === 'held' ? h('button', { class: 'bx bx-fill small', onclick: () => { E.sendPO(state, po, state.now); toast(`${po.id} marked sent`); changed(); } }, h('span', { text: 'Mark sent' })) : null));
-}
-function supplierCard(c, i) {
-  const s = c.s;
-  const usedPct = Math.min(1, c.used / s.capacity);
-  return h('div', { class: 'card' },
-    h('div', { class: 'row between' },
-      h('div', null, h('b', { text: `#${i + 1} ${s.name}` }), h('div', { class: 'small muted', text: s.craft })),
-      h('div', { class: 'score', title: 'Score out of 100', text: String(c.score) })),
-    h('div', { class: 'facts four' },
-      h('div', null, h('span', { text: 'On time' }), h('b', { text: pct(c.onTime) })),
-      h('div', null, h('span', { text: 'Promised / real' }), h('b', { text: `${s.promised} / ${c.avg.toFixed(1)} days` })),
-      h('div', null, h('span', { text: 'WOKO plans with' }), h('b', { text: `${c.lead.days} days` })),
-      h('div', null, h('span', { text: 'Returns' }), h('b', { text: pct(s.quality) }))),
-    h('div', { class: 'small muted', text: `${c.lead.source} · min order ${rs(s.mov)} · ${s.tier.pct}% off above ${rs(s.tier.at)}` }),
-    h('div', { class: 'small', style: { marginTop: '8px' }, text: `Capacity this month: ${c.used} of ${s.capacity} pcs` }),
-    h('div', { class: 'track', style: { marginTop: '4px' } }, h('span', { class: `fill ${usedPct > 0.9 ? 'bad' : usedPct > 0.7 ? 'warn' : 'ok'}`, style: { transform: `scaleX(${usedPct})` } })),
-    h('div', { class: 'edit' },
-      h('label', null, 'Delivery days', num(s.promised, 1, 120, (v) => { s.promised = v; toast(`${s.name}: ${v} days`); changed(); })),
-      h('label', null, 'Order', h('select', { 'aria-label': 'Order cycle', onchange: (e) => { s.cycle = Number(e.target.value); changed(); } },
-        [[7, 'weekly'], [14, 'every 2 weeks'], [30, 'monthly']].map(([v, t]) => h('option', { value: v, selected: s.cycle === v, text: t })))),
-      h('label', null, 'on', h('select', { 'aria-label': 'Order day', onchange: (e) => { s.day = Number(e.target.value); changed(); } },
-        ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d, k) => h('option', { value: k, selected: s.day === k, text: d })))),
-      h('label', null, h('input', { type: 'checkbox', class: 'bx-check', checked: s.lock, onchange: (e) => { s.lock = e.target.checked; changed(); } }), 'Use my number only')));
-}
-function orderNow(s) {
-  const run = E.placeRun(state, s, state.now, { manual: true });
-  toast(run.status === 'skip' ? `${s.name}: nothing needed` : run.status === 'sent' ? `${run.id} sent to ${s.name}` : `${run.id} ${run.status}`);
-  changed();
-}
-function copy(text) {
-  if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast('Copied. Paste in WhatsApp.'), () => toast('Copy blocked by browser'));
-  else toast('Copy not available here');
-}
-
-// ---------- bottom sheet (product detail, call script) ----------
-function closeSheet() { sheetView = null; drawSheet(); }
-function drawSheet() {
-  const el = document.getElementById('sheet');
-  if (!sheetView) { el.hidden = true; el.replaceChildren(); return; }
-  let body;
-  if (sheetView.type === 'product') body = productDetail(E.prod(state, sheetView.id));
-  else {
-    const po = state.pos.find((p) => p.id === sheetView.id);
-    body = h('div', null, h('h2', { text: `Call script · ${po.id}` }), h('pre', { text: E.callScript(state, po) }),
-      h('div', { class: 'btns' }, h('button', { class: 'bx bx-fill', onclick: () => copy(E.callScript(state, po)) }, h('span', { text: 'Copy' }))));
-  }
-  el.replaceChildren(h('div', { class: 'panel', role: 'dialog', 'aria-modal': 'true' },
-    h('div', { class: 'row between' }, h('span'), h('button', { class: 'bx bx-fill small', onclick: closeSheet, 'aria-label': 'Close' }, h('span', { text: 'Close' }))), body));
-  el.hidden = false;
-}
-document.getElementById('sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeSheet(); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && sheetView) closeSheet(); });
 
 function productDetail(p) {
+  if (!p) return null;
   const g = E.classify(state)[p.id];
   const t = E.targets(state, p, g);
   const s = E.sup(state, p.sup);
   const up = E.unitProfit(p);
-  const next = E.nextRunDate(s, state.now);
   const stopped = E.COVER[g] === 0;
-  const why = stopped ? (g === 'loser' ? `Loses ${rs(-up)} on every sale${p.lossWhy ? ': ' + p.lossWhy.toLowerCase() : ''}. WOKO has stopped ordering it.` : 'No sale in 60+ days. WOKO stopped ordering it; put it in a hamper.')
-    : `Next ${s.name} run is ${E.dateText(next)}. Goods take about ${t.lead} days, and the run after that is ${t.cycle} days later, so WOKO tops it up to about ${t.S} units (stock plus on the way).`;
+  const next = previews().get(s.id).at;
+  const why = stopped
+    ? (g === 'loser' ? `Loses ${rs(-up)} on every sale${p.lossWhy ? ': ' + p.lossWhy.toLowerCase() : ''}. WOKO has stopped ordering it.` : 'No sale in 60+ days. WOKO stopped ordering it. Put it in a hamper to free the cash.')
+    : `Next ${s.name} order goes out ${relDay(next)} (${E.dateText(next)}). Goods take about ${t.lead} days and the order after that comes ${t.gap} days later, so WOKO fills this up to about ${t.S}, counting what is already on the way.`;
   return h('div', null,
-    h('h2', { text: p.name, style: { fontSize: '20px', marginBottom: '4px' } }),
-    h('div', { class: 'row wrap' }, h('span', { class: `pill g-${g}`, text: E.GROUP_TEXT[g] }), h('span', { class: 'small muted', text: s.name })),
+    sideHead(p.name, s.name),
+    h('span', { class: 'pill g-' + g }, h('i'), E.GROUP_TEXT[g]),
     spark(p),
-    h('p', { class: 'small', text: why }),
-    h('div', { class: 'facts four' },
-      h('div', null, h('span', { text: 'In stock' }), h('b', { text: `${p.stock}${p.onOrder ? ` (+${p.onOrder})` : ''}` })),
-      h('div', null, h('span', { text: 'Sells per day now' }), h('b', { text: t.daily.toFixed(1) })),
-      h('div', null, h('span', { text: 'Danger line' }), h('b', { text: String(t.rp) })),
-      h('div', null, h('span', { text: 'Safety stock' }), h('b', { text: String(t.safety) })),
-      h('div', null, h('span', { text: 'Cost / price' }), h('b', { text: `${rs(p.cost)} / ${rs(p.price)}` })),
-      h('div', null, h('span', { text: 'Profit per sale' }), h('b', { class: up <= 0 ? 'late' : null, text: rs(up) })),
-      h('div', null, h('span', { text: 'Margin' }), h('b', { text: pct(up / p.price) })),
-      h('div', null, h('span', { text: 'Delivery time used' }), h('b', { text: `${t.lead} days` }))),
-    h('div', { class: 'edit' }, h('label', null, 'Minimum level', num(p.min, 0, 999, (v) => { p.min = v; toast(`Minimum set to ${v}`); changed(); }))));
+    h('div', { class: 'legend-line' }, h('span', null, h('i'), 'sold per week'), h('span', null, h('i', { class: 'f' }), 'WOKO forecast')),
+    h('div', { class: 'why', text: why }),
+    h('div', { class: 'facts' },
+      fact('In stock', `${p.stock}${p.onOrder ? `  +${p.onOrder} coming` : ''}`),
+      fact('Sells per day now', t.daily.toFixed(1)),
+      fact('Danger line', String(t.rp)),
+      fact('Safety stock', String(t.safety)),
+      fact('Cost / price', `${rs(p.cost)} / ${rs(p.price)}`),
+      fact('Profit per sale', h('span', { class: up <= 0 ? 't-bad' : null, text: `${rs(up)} (${pct(up / p.price)})` }))),
+    h('div', { class: 'form' }, field('Minimum level', 'WOKO never plans below this', num(p.min, 0, 999, (v) => { p.min = v; toast(`Minimum set to ${v}`); changed(); }))));
 }
 function spark(p) {
-  const hist = p.hist.slice(-16);
-  const fc = E.forecastWeeks(state, p, 6);
+  const hist = p.hist.slice(-16), fc = E.forecastWeeks(state, p, 6);
   const all = [...hist, ...fc];
   const max = Math.max(1, ...all);
-  const W = 320, H = 80, n = all.length - 1;
-  const pt = (v, i) => `${((i / n) * W).toFixed(1)},${(H - (v / max) * (H - 8) - 4).toFixed(1)}`;
+  const W = 400, H = 96, n = all.length - 1;
+  const pt = (v, i) => [(i / n) * W, H - (v / max) * (H - 10) - 5];
   const svg = document.createElementNS(NS, 'svg');
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('class', 'spark'); svg.setAttribute('preserveAspectRatio', 'none');
-  svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', 'Weekly sales, last 16 weeks, and forecast for the next 6');
-  const a = document.createElementNS(NS, 'polyline'); a.setAttribute('class', 'h'); a.setAttribute('points', hist.map(pt).join(' '));
-  const b = document.createElementNS(NS, 'polyline'); b.setAttribute('class', 'f'); b.setAttribute('points', [hist.at(-1), ...fc].map((v, i) => pt(v, i + hist.length - 1)).join(' '));
-  svg.append(a, b);
-  return h('div', null, svg, h('div', { class: 'small muted', text: 'Weekly sales (solid) and WOKO forecast (dashed)' }));
+  svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', 'Weekly sales for 16 weeks and the forecast for the next 6');
+  const defs = document.createElementNS(NS, 'defs'), lg = document.createElementNS(NS, 'linearGradient');
+  lg.setAttribute('id', 'sg'); lg.setAttribute('x1', '0'); lg.setAttribute('x2', '0'); lg.setAttribute('y1', '0'); lg.setAttribute('y2', '1');
+  for (const [o, c] of [['0', 'rgba(23,21,15,.14)'], ['1', 'rgba(23,21,15,0)']]) { const st = document.createElementNS(NS, 'stop'); st.setAttribute('offset', o); st.setAttribute('stop-color', c); lg.append(st); }
+  defs.append(lg);
+  const hp = hist.map(pt);
+  const area = document.createElementNS(NS, 'path'); area.setAttribute('class', 'a');
+  area.setAttribute('d', `M${hp.map((q) => q.join(',')).join(' L')} L${hp.at(-1)[0]},${H} L0,${H} Z`);
+  const a = document.createElementNS(NS, 'polyline'); a.setAttribute('class', 'h'); a.setAttribute('points', hp.map((q) => q.join(',')).join(' '));
+  const b = document.createElementNS(NS, 'polyline'); b.setAttribute('class', 'f');
+  b.setAttribute('points', [hist.at(-1), ...fc].map((v, i) => pt(v, i + hist.length - 1).join(',')).join(' '));
+  svg.append(defs, area, a, b);
+  return svg;
 }
+function poDetail(po) {
+  if (!po) return null;
+  const s = E.sup(state, po.sup);
+  const msg = E.poMessage(state, po), script = E.callScript(state, po);
+  const status = { ready: 'Ready to send', held: 'Held by a guard rail', sent: 'On the way', received: 'Received', skip: 'Skipped' }[po.status];
+  return h('div', null,
+    sideHead(`${po.id} · ${s.name}`, `${status}${po.early ? ' · brought forward' : ''}${po.manual ? ' · placed by hand' : ''}`),
+    h('div', { class: 'facts' },
+      fact('Made', E.dateText(po.date)),
+      fact(po.status === 'received' ? 'Arrived' : 'Due', po.status === 'received' ? E.dateText(po.got) : po.arrive ? E.dateText(po.arrive) : 'after sending'),
+      fact('Total', rs(po.net)),
+      fact('Bulk discount', po.discount ? rs(po.discount) : 'none')),
+    h('ul', { class: 'items' }, po.lines.map((l) => h('li', null,
+      h('span', null, E.prod(state, l.pid).name, l.held ? h('small', { class: 't-warn', text: 'held: unusual spike' }) : l.topUp ? h('small', { text: 'top-up' }) : l.critical ? h('small', { class: 't-bad', text: 'urgent' }) : null),
+      h('b', { text: `× ${l.qty}` })))),
+    po.notes.length ? h('div', { class: 'notes' }, po.notes.map((n) => h('div', null, icon('info', 'ic sm'), h('span', { text: n })))) : null,
+    po.status === 'received' ? null : h('div', { class: 'actions' },
+      h('button', { class: 'ghost', onclick: () => copy(msg) }, icon('copy', 'ic sm'), 'Copy WhatsApp text'),
+      h('a', { class: 'ghost', href: 'https://wa.me/?text=' + encodeURIComponent(msg), target: '_blank', rel: 'noopener noreferrer' }, icon('chat', 'ic sm'), 'Open WhatsApp'),
+      h('button', { class: 'ghost', 'aria-expanded': String(ui.showScript), onclick: () => { ui.showScript = !ui.showScript; render(); } }, icon('phone', 'ic sm'), ui.showScript ? 'Hide call script' : 'Call script'),
+      po.status === 'ready' || po.status === 'held' ? h('button', { class: 'ghost', onclick: () => { E.sendPO(state, po, state.now); toast(`${po.id} marked as sent`); ui.ordersTab = 'way'; changed(); } }, icon('check', 'ic sm'), 'Mark sent') : null),
+    ui.showScript ? h('pre', { class: 'script', text: script }) : null);
+}
+function supplierDetail(s) {
+  if (!s) return null;
+  const c = E.scorecard(state).find((x) => x.s.id === s.id);
+  const pv = previews().get(s.id);
+  const items = state.products.filter((p) => p.sup === s.id).length;
+  return h('div', null,
+    sideHead(s.name, `${s.craft} · ${items} products · score ${c.score}`),
+    h('div', { class: 'facts' },
+      fact('On time', pct(c.onTime)),
+      fact('Promised / real', `${s.promised} / ${c.avg.toFixed(1)} days`),
+      fact('WOKO plans with', `${c.lead.days} days`),
+      fact('Returns', pct(s.quality)),
+      fact('Minimum order', rs(s.mov)),
+      fact('Bulk discount', `${s.tier.pct}% above ${lakh(s.tier.at)}`)),
+    h('div', { class: 'why', text: `${c.lead.source}. Next order ${relDay(pv.at)} (${E.dateText(pv.at)}): ${pv.run.status === 'skip' ? 'probably skipped, nothing urgent.' : `about ${pv.run.lines.filter((l) => !l.held).length} products, ${rs(pv.run.net)}.`}` }),
+    h('b', { class: 'small', text: 'Last deliveries (days)' }),
+    h('div', { class: 'hist' }, s.deliveries.map((d) => h('span', { class: d > s.promised ? 'late' : d < s.promised ? 'early' : null, text: String(d) }))),
+    h('div', { class: 'form' },
+      field('Delivery time you expect', 'Days from order to goods in hand', num(s.promised, 1, 120, (v) => { s.promised = v; toast(`${s.name}: ${v} days`); changed(); })),
+      field('Order cycle', null, h('select', { 'aria-label': 'Order cycle', onchange: (e) => { s.cycle = Number(e.target.value); changed(); } },
+        [[7, 'Weekly'], [14, 'Every 2 weeks'], [30, 'Monthly']].map(([v, t]) => h('option', { value: v, selected: s.cycle === v, text: t })))),
+      field('Order day', null, h('select', { 'aria-label': 'Order day', onchange: (e) => { s.day = Number(e.target.value); changed(); } },
+        ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((d, k) => h('option', { value: k, selected: s.day === k, text: d })))),
+      field('Use my number only', 'Ignore what WOKO learned', h('input', { type: 'checkbox', class: 'bx-toggle', checked: s.lock, 'aria-label': 'Use my number only', onchange: (e) => { s.lock = e.target.checked; changed(); } }))),
+    h('div', { class: 'actions' }, h('button', { class: 'ghost', onclick: () => orderNow(s) }, icon('send', 'ic sm'), 'Order now')));
+}
+document.getElementById('scrim').addEventListener('click', closeSide);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && side) closeSide(); });
 
 // ---------- start ----------
+const logo = document.createElementNS(NS, 'svg');
+logo.setAttribute('viewBox', '0 0 24 24'); logo.setAttribute('aria-hidden', 'true');
+const lp = document.createElementNS(NS, 'path'); lp.setAttribute('d', ICONS.logo); lp.setAttribute('fill', 'none'); lp.setAttribute('stroke', '#FD6D03');
+lp.setAttribute('stroke-width', '2.4'); lp.setAttribute('stroke-linecap', 'round'); lp.setAttribute('stroke-linejoin', 'round');
+logo.append(lp);
+document.querySelector('.brand .mark').append(logo);
 document.getElementById('gear').append(icon('gear'));
-document.getElementById('nav').replaceChildren(...FEATURES.screens.filter((s) => s.nav).map((s) =>
+document.getElementById('inside').prepend(icon('info', 'ic sm'));
+document.getElementById('nav').replaceChildren(h('span', { class: 'nav-ind' }), ...FEATURES.screens.filter((s) => s.nav).map((s) =>
   h('a', { href: '#' + s.id, 'data-id': s.id }, icon(s.icon), h('span', { text: s.label }))));
 go(location.hash.slice(1) || 'home');
+if (document.fonts) document.fonts.ready.then(placeIndicator);

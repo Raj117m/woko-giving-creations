@@ -3,13 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; require-trusted-types-for 'script'; trusted-types woko">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; require-trusted-types-for 'script'; trusted-types woko">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex, nofollow">
-<meta name="theme-color" content="#F7F4EF">
+<meta name="theme-color" content="#F6F3EE">
 <title>WOKO · Giving Creations</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
+<link rel="preload" href="assets/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="buttons.css">
 <link rel="stylesheet" href="styles.css">
 <link rel="modulepreload" href="engine.js">
@@ -19,17 +20,17 @@
 <body>
 <div class="app" id="app">
   <header class="top">
-    <a class="brand" href="#home" aria-label="WOKO home"><span class="mark">W</span><span><b>WOKO</b><small>Giving Creations</small></span></a>
-    <div class="top-right">
-      <span class="today" id="today"></span>
-      <a class="bx bx-fill inside" href="about.html" target="_blank" rel="noopener noreferrer"><span>What's inside</span></a>
-      <a class="iconbtn" href="#settings" id="gear" aria-label="Settings"></a>
-    </div>
+    <a class="brand" href="#home" aria-label="WOKO home"><span class="mark"></span><span><b>WOKO</b><small>Giving Creations</small></span></a>
+    <span class="today" id="today"></span>
+    <span class="live" id="live"><i></i><span>Autopilot on</span></span>
+    <a class="ghost inside" id="inside" href="about.html" target="_blank" rel="noopener noreferrer"><span>What's inside</span></a>
+    <a class="ghost icon" href="#settings" id="gear" aria-label="Settings"></a>
   </header>
   <nav class="nav" id="nav" aria-label="Main"></nav>
-  <main id="main" tabindex="-1"><p class="loading">Loading WOKO…</p></main>
+  <main id="main" tabindex="-1"><p class="muted">Loading WOKO…</p></main>
 </div>
-<div id="sheet" class="sheet" hidden></div>
+<div id="scrim" class="scrim" hidden></div>
+<aside id="side" class="side" hidden aria-label="Details"></aside>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <noscript>WOKO needs JavaScript turned on.</noscript>
 </body>

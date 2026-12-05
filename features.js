@@ -28,6 +28,7 @@ export const FEATURES = {
         'Days of stock left, live',
         'Star, steady, slow, dead, loser groups',
         'Tap any product: see why',
+        'Sortable table on laptop screens',
       ],
     },
     {
@@ -41,6 +42,7 @@ export const FEATURES = {
         'Brings run forward before sell-outs',
         'Ready WhatsApp message, one tap',
         'Phone call script for suppliers',
+        'Pipeline board: next, send, arriving',
       ],
     },
     {
@@ -111,6 +113,17 @@ export const FEATURES = {
         'Daily backups, restore tested monthly',
         'Secrets never stored in code',
         'Security headers set on server',
+      ],
+    },
+    {
+      title: 'Design and motion',
+      bullets: [
+        'Phone: one column, bottom tabs',
+        'Laptop: sidebar, tables, side panel',
+        'Details slide in, never lose place',
+        'Screens glide gently when switching',
+        'Numbers count up, bars grow',
+        'Calm motion, off when phone asks',
       ],
     },
     {

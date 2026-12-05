@@ -15,7 +15,7 @@ function h(tag, props, ...kids) {
   for (const c of kids.flat(Infinity)) if (c != null && c !== false) el.append(c.nodeType ? c : String(c));
   return el;
 }
-const card = (title, bullets, wide) => h('section', { class: 'card' + (wide ? ' wide' : '') },
+const card = (title, bullets) => h('section', { class: 'panel' },
   h('h2', { text: title }), h('ul', null, bullets.map((b) => h('li', { text: b }))));
 
 const count = F.screens.reduce((n, s) => n + s.bullets.length, 0) + F.sections.reduce((n, s) => n + s.bullets.length, 0);
@@ -26,7 +26,7 @@ document.getElementById('about').replaceChildren(
       h('h1', { text: `What's inside ${F.product}` }),
       h('p', { class: 'sub', text: `${F.full} for ${F.client}. ${F.oneLine}` }),
       h('p', { class: 'small muted', text: `${count} features listed · updated ${F.updated}` })),
-    h('a', { class: 'bx bx-slide', href: './' }, h('span', { text: 'Open the demo' }))),
+    h('a', { class: 'primary', href: './' }, 'Open the demo')),
   h('div', { class: 'about-grid' },
     F.screens.map((s) => card(s.label, s.bullets)),
-    F.sections.map((s) => card(s.title, s.bullets, s.bullets.length > 6))));
+    F.sections.map((s) => card(s.title, s.bullets))));
