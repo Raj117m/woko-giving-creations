@@ -355,3 +355,4 @@ body.about { background: var(--canvas); }
 
 /* laptop: all seven days fit without scrolling */
 @media (min-width: 900px) { .week { grid-auto-columns: minmax(84px, 1fr); overflow-x: visible; } }
+@media (min-width: 900px) { .ev { padding: 6px 7px; font-size: 12px; } .ev .ic { display: none; } .ev.out { background: var(--accent-soft); border-color: #FBD9BF; color: var(--accent-ink); } .ev.in { background: var(--ok-soft); border-color: #CFE6D8; color: var(--ok); } }
