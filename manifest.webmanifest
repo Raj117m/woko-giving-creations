@@ -1,0 +1,9 @@
+{
+  "name": "WOKO · Working Capital Optimizer",
+  "short_name": "WOKO",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#F7F4EF",
+  "theme_color": "#F7F4EF",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}
