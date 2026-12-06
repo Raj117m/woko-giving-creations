@@ -59,6 +59,18 @@ ok(E.badges(sim).some((b) => b.id === 'eqi' && b.got), 'EQI badge earned');
 const fresh = E.createState();
 ok(E.asks(fresh).every((a) => E.askGain(fresh, a) >= 0), 'no ask lowers EQI');
 
+// money leaks: every loss shows its sum and a fix that pays
+const lk = E.leaks(E.createState());
+ok(lk.losing.length === 5 && lk.dead.length === 4, 'leaks list 5 money-losers and 4 dead items');
+ok(lk.losing.every((x) => Math.abs(x.sale.lines.reduce((n, l) => n + l.v, 0) - x.per) <= 2), 'sale sums add up to profit per sale');
+ok(lk.losing.every((x) => x.per < 0 && x.newPer > 0 && x.gain > 0), 'every fix turns a loss into profit');
+const fixState = E.createState();
+for (const x of E.leaks(fixState).losing) E.applyFix(fixState, 'losing', x.p.id);
+ok(E.leaks(fixState).losing.length === 0, 'applied fixes clear the loss list');
+const d0 = E.leaks(fixState).dead[0];
+E.applyFix(fixState, 'dead', d0.p.id);
+ok(E.prod(fixState, d0.p.id).stock === 0 && fixState.tally.freed === d0.value, 'clearing dead stock frees its cash');
+
 // What's inside page: every bullet 4-7 words
 const all = [...FEATURES.screens.flatMap((s) => s.bullets), ...FEATURES.sections.flatMap((s) => s.bullets)];
 const bad = all.filter((b) => { const n = b.split(/\s+/).length; return n < 3 || n > 7; });

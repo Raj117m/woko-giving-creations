@@ -1,5 +1,5 @@
 // WOKO offline layer: network first (so updates show at once), cache as backup.
-const CACHE = 'woko-v4';
+const CACHE = 'woko-v5';
 const FILES = ['./', './index.html', './about.html', './styles.css', './buttons.css', './app.js', './engine.js', './features.js', './about.js', './icon.svg', './manifest.webmanifest', './assets/fonts/inter-latin.woff2', './assets/fonts/inter-latin-ext.woff2'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));

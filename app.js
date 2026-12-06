@@ -50,6 +50,7 @@ const ICONS = {
   target: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M12 7.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 0 0 0-9z M12 11.2a.8.8 0 1 0 0 1.6a.8.8 0 0 0 0-1.6z',
   medal: 'M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5l-5.3 2.9 1.2-6-4.5-4.1 6-.7z',
   tag: 'M3 12V4h8l10 10-8 8z M7.5 7.5h.01',
+  rupee: 'M7 4h10 M7 8.5h10 M8 4c4.5 0 6.5 1.6 6.5 4.5S12.5 13 8.5 13H7l7.5 7',
 };
 function icon(name, cls = 'ic') {
   const s = document.createElementNS(NS, 'svg');
@@ -111,13 +112,13 @@ function save() {
 function changed() { state.rev++; save(); render(); }
 
 let screen = 'home';
-const ui = { q: '', g: 'all', sort: 'days', dir: 1, sSort: 'score', ordersTab: 'ready', ideasTab: 'fest', showScript: false, allAsks: false };
+const ui = { q: '', g: 'all', sort: 'days', dir: 1, sSort: 'score', ordersTab: 'ready', moneyTab: 'leaks', showScript: false, allAsks: false };
 let side = null; // { type: 'product' | 'po' | 'supplier', id }
 let play = { on: false, left: 0, total: 28, timer: 0 };
 const seenLog = new Set();
 
 // ---------- render loop: one draw per frame at most ----------
-let queued = false;
+let queued = false, entering = true;
 function render() {
   if (queued) return;
   queued = true;
@@ -126,7 +127,8 @@ function render() {
 function draw() {
   const main = document.getElementById('main');
   const focusId = document.activeElement && document.activeElement.id;
-  main.replaceChildren(h('div', { class: 'page' }, (SCREENS[screen] || SCREENS.home)()));
+  main.replaceChildren(h('div', { class: 'page' + (entering ? ' enter' : '') }, (SCREENS[screen] || SCREENS.home)()));
+  entering = false;
   if (focusId === 'search') { const s = document.getElementById('search'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }
   drawTop();
   drawEqiBar();
@@ -156,12 +158,14 @@ window.addEventListener('resize', () => placeIndicator());
 for (const mq of [wide, big]) mq.addEventListener('change', () => render());
 
 function go(id, opts = {}) {
+  if (id === 'ideas') id = 'money';
   const next = FEATURES.screens.some((s) => s.id === id) ? id : 'home';
   const switching = next !== screen;
   screen = next;
   if (opts.g) ui.g = opts.g;
   if (location.hash.slice(1) !== screen) history.replaceState(null, '', '#' + screen);
   if (switching && side && !big.matches) side = null;
+  if (switching) entering = true;
   if (switching && document.startViewTransition && !reduce.matches) document.startViewTransition(() => draw());
   else render();
   if (switching) { document.getElementById('main').focus({ preventScroll: true }); window.scrollTo({ top: 0 }); }
@@ -239,7 +243,7 @@ const SCREENS = {
             h('div', null, h('span', null, h('i', { class: cls }), label), h('b', null, count('cash-' + k, m[k]))))),
           h('div', { class: 'cash-foot' },
             h('span', null, h('b', null, count('free', m.freeable)), ' can be turned back into cash'),
-            h('button', { class: 'linkish', text: 'Hamper ideas', onclick: () => { ui.ideasTab = 'hampers'; go('ideas'); } }),
+            h('button', { class: 'linkish', text: 'How to free it', onclick: () => { ui.moneyTab = 'leaks'; go('money'); } }),
             h('span', { class: 'muted', style: { marginLeft: 'auto' } }, count('onorder', m.onOrder), ' on the way'))),
         h('section', { class: 'panel pilot c4 phone-first' },
           h('h2', { text: play.on ? 'Autopilot is running the shop' : 'Watch WOKO run the shop' }),
@@ -250,20 +254,20 @@ const SCREENS = {
           h('div', { class: 'row' },
             h('button', { class: 'primary', onclick: togglePlay }, icon(play.on ? 'pause' : 'play', 'ic solid'), play.on ? 'Pause' : state.tally.days ? 'Play 4 more weeks' : 'Play 4 weeks'),
             state.tally.days && !play.on ? h('button', { class: 'ghost', onclick: () => go('orders') }, 'See orders', icon('arrow', 'ic sm')) : null)),
-        h('section', { class: 'panel flush c12' }, h('div', { class: 'kpis' },
+        state.tally.days ? h('section', { class: 'panel flush c12' }, h('div', { class: 'kpis' },
           kpi('Orders on the way', count('k1', state.pos.filter((p) => p.status === 'sent').length, String)),
           kpi('Sent by autopilot', count('k2', state.tally.autoSent, String)),
           kpi('Saved on bulk discounts', count('k3', state.tally.saved)),
-          kpi('Sales made (simulated)', count('k4', state.tally.revenue, lakh)))),
-        h('section', { class: 'panel c8' },
+          kpi('Sales made (simulated)', count('k4', state.tally.revenue, lakh)))) : null,
+        h('section', { class: 'panel c8 week-panel' },
           h('div', { class: 'sec-head' }, h('h2', { text: 'Next 7 days' }),
             h('span', { class: 'muted small legend-wk' }, h('span', { class: 't-warn', text: '↑ ' }), 'order goes out · ', h('span', { class: 't-ok', text: '↓ ' }), 'goods arrive')),
           weekAhead()),
-        h('section', { class: 'panel c4' }, h('div', { class: 'sec-head' }, h('h2', { text: 'Needs you' })), needsYou()),
-        h('section', { class: 'panel c7' },
+        h('section', { class: 'panel c4 money-mini' }, leakMini()),
+        !state.tally.days ? null : h('section', { class: 'panel c7' },
           h('div', { class: 'sec-head' }, h('h2', { text: 'What autopilot did' }), state.log.length ? h('span', { class: 'muted', text: `${state.log.length} events` }) : null),
           feed()),
-        h('section', { class: 'panel c5' },
+        !state.tally.days ? null : h('section', { class: 'panel c5' },
           h('div', { class: 'sec-head' }, h('h2', { text: 'Sales lost to sell-outs' }), weeks.length ? h('span', { class: 'muted', text: 'per week' }) : null),
           weeks.length ? h('div', { class: 'chart' }, weeks.map((w, i) => h('div', null,
             h('em', { text: w.lost >= 1000 ? '₹' + Math.round(w.lost / 1000) + 'k' : rs(w.lost) }),
@@ -337,17 +341,6 @@ const SCREENS = {
       h('div', { class: 'head' }, h('div', null, h('h1', { text: 'Suppliers' }),
         h('p', { text: 'You set each delivery time once. WOKO measures every delivery and switches to the real number after three. Tap a supplier to edit.' }))),
       wide.matches ? supplierTable(cards) : h('div', { class: 'rows' }, cards.map(supplierRow)),
-    ];
-  },
-
-  ideas() {
-    return [
-      h('div', { class: 'head' }, h('div', null, h('h1', { text: 'Ideas that free cash' }),
-        h('p', { text: 'Order-by dates for every festival, worked out from real delivery times, and hampers that turn stuck stock into sales.' })),
-        h('div', { class: 'seg', role: 'group', 'aria-label': 'Idea' },
-          [['fest', 'Festival planner'], ['hampers', 'Hamper maker']].map(([k, t]) =>
-            h('button', { 'aria-pressed': String(ui.ideasTab === k), text: t, onclick: () => { ui.ideasTab = k; render(); } })))),
-      ui.ideasTab === 'fest' ? festivals() : hampers(),
     ];
   },
 
@@ -456,10 +449,6 @@ function drawEqiBar() {
         h('b', null, 'EQI', h('em', { text: q.level.name })),
         h('small', { text: q.reached ? (streak > 1 ? `${streak} days in a row` : 'Stock matches demand') : `${q.goal - q.score} points to EQI state` })),
       fxAge < 1400 && gainFx.n ? h('span', { class: 'gain-fx' + (gainFx.n < 0 ? ' down' : ''), style: { animationDelay: -Math.round(fxAge) + 'ms' }, text: (gainFx.n > 0 ? '+' : '') + gainFx.n }) : null),
-    h('div', { class: 'eqi-parts' }, q.parts.map((pt) => h('span', { class: 'eqi-part', title: pt.note },
-      h('small', { text: pt.label }),
-      h('span', { class: 'eqi-mini' }, bar('bar-' + pt.id, pt.got / pt.of, pt.got / pt.of >= 0.85 ? 'ok' : pt.got / pt.of >= 0.5 ? 'warn' : 'bad', null, true)),
-      h('b', null, count('barp-' + pt.id, Math.round(pt.got), String), h('i', { text: '/' + pt.of }))))),
     top ? h('div', { class: 'eqi-ask' },
       h('button', { class: 'linkish', onclick: () => openAsk(top) }, h('small', { text: play.on ? 'Next ask' : 'Best next step' }), h('b', { text: top.title })),
       gainChip(top),
@@ -564,6 +553,117 @@ SCREENS.eqi = function () {
   ];
 };
 
+// ---------- Money: every leak, the sum, and the fix ----------
+const minus = (n) => (n < 0 ? '−₹' + E.fmt(-n) : '₹' + E.fmt(n));
+const signed = (n) => (n < 0 ? '−₹' : '+₹') + E.fmt(Math.abs(n));
+function sumRows(rows, total, totalLabel, bad) {
+  return h('div', { class: 'sum' },
+    rows.map(([label, v]) => h('div', { class: 'sum-row' }, h('span', { text: label }), h('b', { text: typeof v === 'number' ? minus(v) : v }))),
+    h('div', { class: 'sum-row total' + (bad ? ' bad' : ' good') }, h('span', { text: totalLabel }), h('b', { text: total })));
+}
+function fixBox(title, lines, btn, onapply) {
+  return h('div', { class: 'fix' },
+    h('div', { class: 'fix-head' }, icon('check', 'ic sm'), h('b', { text: 'Fix' })),
+    h('p', { text: title }),
+    lines.map((l) => h('div', { class: 'fix-line' }, h('span', { text: l[0] }), h('b', { text: l[1] }))),
+    btn ? h('button', { class: 'ghost sm', disabled: play.on, onclick: (e) => onapply(e) }, btn) : null);
+}
+function fixAndClose(kind, pid) {
+  return (e) => {
+    const card = e.currentTarget.closest('.leak');
+    const go2 = () => {
+      const before = E.eqi(state).score;
+      const msg = E.applyFix(state, kind, pid);
+      if (!msg) { render(); return; }
+      const d = E.eqi(state).score - before;
+      if (d) gainFx = { n: d, at: performance.now() };
+      toast(msg);
+      changed();
+      setTimeout(render, 1500);
+    };
+    if (card && !reduce.matches) { card.classList.add('leaving'); setTimeout(go2, 320); } else go2();
+  };
+}
+function leakCard(kind, x) {
+  const p = x.p;
+  const head = (sub, cls) => h('header', null,
+    h('button', { class: 't', onclick: () => openSide({ type: 'product', id: p.id }) }, p.name, h('small', { text: E.sup(state, p.sup).name })),
+    h('span', { class: 'chip ' + cls, text: sub }));
+  if (kind === 'losing') return h('article', { class: 'leak losing' },
+    head(x.why || 'Loses money', 'bad'),
+    sumRows(x.sale.lines.map((l) => [l.label, l.v]), minus(x.per) + ' per sale', 'Left from one sale', x.per < 0),
+    h('p', { class: 'calc' }, `${minus(x.per)} × about ${x.units} sold a month = `, h('b', { class: 't-bad', text: minus(-x.monthLoss) + ' a month' })),
+    fixBox(x.fix.title, [
+      ['New profit per sale', '₹' + E.fmt(x.newPer)],
+      [`× ${x.units} a month`, signed(x.newMonth) + ' a month'],
+      ['Break-even price today', '₹' + E.fmt(x.breakEven)],
+    ], 'Apply fix', fixAndClose('losing', p.id)));
+  if (kind === 'dead') return h('article', { class: 'leak dead' },
+    head(`No sale in ${x.days} days`, 'off'),
+    sumRows([['In stock', `${p.stock} pcs`], ['Cost each', '₹' + E.fmt(p.cost)]], '₹' + E.fmt(x.value), 'Cash stuck', true),
+    h('p', { class: 'calc' }, 'Holding it costs about ', h('b', { text: '₹' + E.fmt(x.hold) + ' a month' }), ' (money at 1% a month).'),
+    fixBox('Clear it at 30% off, or put it in hampers. WOKO never reorders it.', [
+      [`${p.stock} × ₹${E.fmt(x.clear)} sale price`, '₹' + E.fmt(x.back) + ' back'],
+      ['Above what it cost', '+₹' + E.fmt(x.above)],
+    ], 'Cleared', fixAndClose('dead', p.id)));
+  if (kind === 'over') return h('article', { class: 'leak over' },
+    head(`${x.months.toFixed(1)} months to sell off`, 'warn'),
+    sumRows([['In stock', `${p.stock} pcs`], ['Needed until next refill', `${x.need} pcs`], ['Extra', `${x.extra} pcs`], ['Cost each', '₹' + E.fmt(p.cost)]], '₹' + E.fmt(x.value), 'Cash stuck in extra', true),
+    fixBox('Run a 10% offer on the extra. WOKO skips it in orders until it is back in range.', [
+      [`${x.extra} × ₹${E.fmt(x.offer)} offer price`, '₹' + E.fmt(x.back) + ' back'],
+    ], 'Done, sold', fixAndClose('over', p.id)));
+  return h('article', { class: 'leak out' },
+    head(x.coming ? `${x.coming} on the way` : 'In the next order', x.coming ? 'ok' : 'bad'),
+    sumRows([['Usually sells', `${x.daily.toFixed(1)} a day`], ['Profit per sale', '₹' + E.fmt(x.per)], ['Days in a week', '× 7']], '₹' + E.fmt(x.week) + ' a week', 'Profit missed while at zero', true),
+    fixBox(x.coming ? 'Refill already ordered. WOKO keeps more safety stock for it next time.' : 'WOKO puts it in the next grouped order and brings that order forward if needed.', [], null));
+}
+function leakGroup(id, title, sub, total, list, kind) {
+  return h('section', { class: 'leak-group', id: 'lk-' + id },
+    h('div', { class: 'lg-head' },
+      h('div', null, h('h2', { text: title }), h('p', { class: 'muted small', text: sub })),
+      list.length ? h('b', { class: 'lg-total', text: total }) : null),
+    list.length ? h('div', { class: 'leaks' }, list.map((x) => leakCard(kind, x)))
+      : h('div', { class: 'none' }, icon('check', 'ic sm'), 'No leak here right now.'));
+}
+SCREENS.money = function () {
+  const L = E.leaks(state);
+  const parts = [['losing', 'Selling at a loss', 'bg-loser'], ['outs', 'Sold out', 'bg-out'], ['dead', 'Dead stock', 'bg-dead'], ['over', 'Too much stock', 'bg-slow']];
+  return [
+    h('div', { class: 'head' }, h('div', null, h('h1', { text: 'Where money leaks' }),
+      h('p', { text: 'Each leak shows the sum line by line and one fix. Apply a fix and WOKO plans around it.' })),
+      h('div', { class: 'seg', role: 'group', 'aria-label': 'Money view' },
+        [['leaks', 'Leaks'], ['hampers', 'Hampers'], ['fest', 'Festivals']].map(([k, t]) =>
+          h('button', { 'aria-pressed': String(ui.moneyTab === k), text: t, onclick: () => { ui.moneyTab = k; render(); } })))),
+    ui.moneyTab === 'hampers' ? hampers() : ui.moneyTab === 'fest' ? festivals() : [
+      h('section', { class: 'panel money-sum' },
+        h('div', { class: 'ms-cells' },
+          h('div', null, h('span', { text: 'Leaking now' }), h('b', { class: 't-bad' }, count('ms1', L.perMonth)), h('small', { text: 'a month' })),
+          h('div', null, h('span', { text: 'Cash you can get back' }), h('b', null, count('ms2', L.cashBack)), h('small', { text: 'one time' })),
+          h('div', null, h('span', { text: 'Profit after the price fixes' }), h('b', { class: 't-ok' }, count('ms3', L.gainMonth, (n) => '+' + rs(n))), h('small', { text: 'a month' }))),
+        h('div', { class: 'stack', role: 'img', 'aria-label': 'What the monthly leak is made of' },
+          parts.map(([k, , cls]) => h('span', { class: cls, style: { flexGrow: String(Math.max(0.002, L.month[k] / Math.max(1, L.perMonth))) } }))),
+        h('div', { class: 'split' }, parts.map(([k, label, cls]) =>
+          h('a', { href: '#money', onclick: (e) => { e.preventDefault(); document.getElementById('lk-' + k)?.scrollIntoView({ behavior: reduce.matches ? 'auto' : 'smooth', block: 'start' }); } },
+            h('span', null, h('i', { class: cls }), label), h('b', null, count('msp-' + k, L.month[k]), h('small', { text: ' /mo' })))))),
+      leakGroup('losing', 'Selling at a loss', 'Every sale of these loses money. WOKO already stopped reordering them.', minus(-L.month.losing) + ' a month', L.losing, 'losing'),
+      leakGroup('outs', 'Profit lost to sell-outs', 'Customers ask, the shelf is empty.', minus(-L.month.outs) + ' a month', L.outs, 'outs'),
+      leakGroup('dead', 'Cash stuck in dead stock', 'No sale in 60+ days. Money sits on the shelf.', '₹' + E.fmt(L.dead.reduce((n, x) => n + x.value, 0)) + ' stuck', L.dead, 'dead'),
+      leakGroup('over', 'Too much stock', 'More than needed until the next refill.', '₹' + E.fmt(L.over.reduce((n, x) => n + x.value, 0)) + ' stuck', L.over, 'over'),
+    ],
+  ];
+};
+function leakMini() {
+  const L = E.leaks(state);
+  const rows = [['losing', 'Selling at a loss', L.losing.length], ['outs', 'Sold out', L.outs.length], ['dead', 'Dead stock', L.dead.length], ['over', 'Too much stock', L.over.length]];
+  return [
+    h('div', { class: 'sec-head' }, h('h2', { text: 'Money leaking' }), h('span', { class: 'muted small', text: 'a month' })),
+    h('div', { class: 'leak-big t-bad' }, count('lm', L.perMonth)),
+    h('ul', { class: 'leak-mini' }, rows.map(([k, label, n]) => h('li', null,
+      h('span', null, label, h('small', { text: n ? `${n} product${n === 1 ? '' : 's'}` : 'none' })),
+      h('b', { text: L.month[k] ? '₹' + E.fmt(L.month[k]) : '—' })))),
+    h('button', { class: 'ghost wide', onclick: () => { ui.moneyTab = 'leaks'; go('money'); } }, 'See every fix, with the sums', icon('arrow', 'ic sm'))];
+}
+
 // ---------- home pieces ----------
 function kpi(label, value) { return h('div', { class: 'kpi' }, h('span', { text: label }), h('b', null, value)); }
 function weekAhead() {
@@ -584,26 +684,6 @@ function weekAhead() {
       onclick: () => (e.po ? openSide({ type: 'po', id: e.po }) : openSide({ type: 'supplier', id: e.id })) },
       icon(e.kind === 'out' ? 'send' : 'inbox'), h('span', { text: e.text.split(' ')[0] })))
       : h('span', { class: 'empty-day', text: 'Quiet day' }))));
-}
-function needsYou() {
-  const g = E.classify(state);
-  const low = state.products.filter((p) => E.COVER[g[p.id]] > 0 && p.stock <= p.min);
-  const lowNoOrder = low.filter((p) => !p.onOrder);
-  const ready = state.pos.filter((p) => p.status === 'ready');
-  const held = state.pos.filter((p) => p.status === 'held');
-  const late = state.pos.filter((po) => po.status === 'sent' && state.now - po.sent > E.leadUsed(E.sup(state, po.sup)).days * E.DAY);
-  const early = state.suppliers.map((s) => ({ s, p: E.needsEarly(state, s, state.now) })).filter((x) => x.p);
-  const items = [];
-  if (low.length) items.push({ n: low.length, lvl: 'bad', t: 'Products at their minimum', sub: lowNoOrder.length ? `${lowNoOrder.length} go in the next order run` : 'Refills already on the way', go: () => go('products', { g: 'low' }) });
-  if (ready.length) items.push({ n: ready.length, lvl: 'warn', t: 'Orders ready to send', sub: 'WhatsApp message is prepared', go: () => { ui.ordersTab = 'ready'; go('orders'); } });
-  if (held.length) items.push({ n: held.length, lvl: 'warn', t: 'Orders held by a guard rail', sub: 'Cash cap or a spike', go: () => { ui.ordersTab = 'ready'; go('orders'); } });
-  if (late.length) items.push({ n: late.length, lvl: 'bad', t: 'Deliveries running late', sub: late.map((p) => E.sup(state, p.sup).name).slice(0, 2).join(', '), go: () => { ui.ordersTab = 'way'; go('orders'); } });
-  if (early.length) items.push({ n: early.length, lvl: 'warn', t: 'Runs brought forward', sub: `${early[0].p.name} would sell out first`, go: () => { ui.ordersTab = 'next'; go('orders'); } });
-  if (!items.length) return h('div', { class: 'empty' }, icon('check'), 'Nothing needs you. Autopilot has it.');
-  return h('ul', { class: 'todo' }, items.map((x) => h('li', null,
-    h('span', { class: 'badge ' + x.lvl, text: String(x.n) }),
-    h('span', { class: 't' }, x.t, h('small', { text: x.sub })),
-    h('button', { class: 'ghost icon', 'aria-label': 'Open: ' + x.t, onclick: x.go }, icon('arrow', 'ic sm')))));
 }
 function feed() {
   if (!state.log.length) return h('div', { class: 'empty' }, icon('play'), 'Press Play 4 weeks to watch orders go out and goods come in.');
@@ -799,6 +879,7 @@ function productDetail(p) {
     spark(p),
     h('div', { class: 'legend-line' }, h('span', null, h('i'), 'sold per week'), h('span', null, h('i', { class: 'f' }), 'WOKO forecast')),
     h('div', { class: 'why', text: why }),
+    g === 'loser' ? lossDetail(p) : null,
     h('div', { class: 'facts' },
       fact('In stock', `${p.stock}${p.onOrder ? `  +${p.onOrder} coming` : ''}`),
       fact('Sells per day now', t.daily.toFixed(1)),
@@ -807,6 +888,13 @@ function productDetail(p) {
       fact('Cost / price', `${rs(p.cost)} / ${rs(p.price)}`),
       fact('Profit per sale', h('span', { class: up <= 0 ? 't-bad' : null, text: `${rs(up)} (${pct(up / p.price)})` }))),
     h('div', { class: 'form' }, field('Minimum level', 'WOKO never plans below this', num(p.min, 0, 999, (v) => { p.min = v; toast(`Minimum set to ${v}`); changed(); }))));
+}
+function lossDetail(p) {
+  const x = E.leaks(state).losing.find((y) => y.p.id === p.id);
+  if (!x) return null;
+  return h('div', { class: 'leak losing in-side' },
+    sumRows(x.sale.lines.map((l) => [l.label, l.v]), minus(x.per) + ' per sale', 'Left from one sale', x.per < 0),
+    fixBox(x.fix.title, [['New profit per sale', '₹' + E.fmt(x.newPer)], [`× ${x.units} a month`, signed(x.newMonth) + ' a month']], 'Apply fix', fixAndClose('losing', p.id)));
 }
 function spark(p) {
   const hist = p.hist.slice(-16), fc = E.forecastWeeks(state, p, 6);

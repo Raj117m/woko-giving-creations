@@ -777,6 +777,96 @@ export function badges(state) {
   ];
 }
 
+// ---------- money leaks: where the shop loses money, the fix, and the sums ----------
+const NORMAL = { disc: 0.05, shipPct: 0.06, ret: 0.03 };
+const pc = (x) => Math.round(x * 100) + '%';
+const price9 = (x) => Math.ceil(x / 10) * 10 - 1;
+/** Price that leaves `margin` of the price as profit after discount, courier and returns. */
+export function priceFor(p, margin = 0) {
+  const keep = 1 - p.disc - p.shipPct - p.ret - margin;
+  return keep > 0 ? price9(p.cost / keep) : null;
+}
+/** One sale, line by line: price minus everything it costs. */
+export function saleSum(p) {
+  const lines = [
+    { label: 'Price', v: p.price },
+    { label: `Discount ${pc(p.disc)}`, v: -Math.round(p.price * p.disc) },
+    { label: 'Cost from artisan', v: -p.cost },
+    { label: `Courier ${pc(p.shipPct)}`, v: -Math.round(p.price * p.shipPct) },
+    { label: `Returns ${pc(p.ret)}`, v: -Math.round(p.price * p.ret) },
+  ];
+  return { lines, total: unitProfit(p) };
+}
+function lossFix(p) {
+  if (p.disc > 0.1) return { lever: 'disc', title: `Cap the discount at 5% (now ${pc(p.disc)})`, change: { disc: NORMAL.disc } };
+  if (p.shipPct > 0.12) return { lever: 'ship', title: `Charge courier at checkout or ship by surface: courier ${pc(p.shipPct)} → 6% of price`, change: { shipPct: NORMAL.shipPct } };
+  if (p.ret > 0.08) return { lever: 'ret', title: `Pack in a double box (₹40 more each): breakage returns ${pc(p.ret)} → 4%`, change: { ret: 0.04, cost: p.cost + 40 } };
+  return { lever: 'price', title: `Raise the price to ₹${fmt(priceFor(p, 0.2))} (20% profit)`, change: { price: priceFor(p, 0.2) } };
+}
+export function leaks(state) {
+  const g = classify(state), q = eqi(state);
+  const perMonth = (p) => Math.max(1, Math.round(level(state, p) * 30));
+  const losing = state.products.filter((p) => g[p.id] === 'loser').map((p) => {
+    const units = perMonth(p), per = unitProfit(p), fix = lossFix(p);
+    const after = { ...p, ...fix.change };
+    const newPer = unitProfit(after);
+    return { p, why: p.lossWhy, sale: saleSum(p), per, units, monthLoss: -per * units, breakEven: priceFor(p, 0), fix, newPer, newMonth: newPer * units, gain: (newPer - per) * units, stuck: p.stock * p.cost };
+  }).sort((a, b) => b.gain - a.gain);
+  const dead = state.products.filter((p) => g[p.id] === 'dead' && p.stock > 0).map((p) => {
+    const value = p.stock * p.cost, clear = Math.round(p.price * 0.7);
+    return { p, days: p.since, value, hold: Math.round(value * 0.01), clear, back: p.stock * clear, above: p.stock * (clear - p.cost) };
+  }).sort((a, b) => b.value - a.value);
+  const over = state.products.filter((p) => q.status[p.id] === 'over').map((p) => {
+    const t = targets(state, p, g[p.id]), extra = p.stock - t.S, offer = Math.round(p.price * 0.9);
+    return { p, extra, need: t.S, value: extra * p.cost, months: t.daily > 0 ? extra / (t.daily * 30) : Infinity, offer, back: extra * offer, hold: Math.round(extra * p.cost * 0.01) };
+  }).sort((a, b) => b.value - a.value);
+  const outs = state.products.filter((p) => q.status[p.id] === 'out' || (p.stock === 0 && COVER[g[p.id]] > 0)).map((p) => {
+    const t = targets(state, p, g[p.id]), per = unitProfit(p), perDay = t.daily * per;
+    return { p, daily: t.daily, per, perDay, week: Math.round(perDay * 7), coming: p.onOrder };
+  }).sort((a, b) => b.week - a.week);
+  const month = {
+    losing: Math.round(sum(losing.map((x) => Math.max(0, x.monthLoss)))),
+    dead: sum(dead.map((x) => x.hold)),
+    over: sum(over.map((x) => x.hold)),
+    outs: Math.round(sum(outs.map((x) => x.week)) * 4.3),
+  };
+  return {
+    losing, dead, over, outs, month,
+    perMonth: month.losing + month.dead + month.over + month.outs,
+    cashBack: sum(dead.map((x) => x.back)) + sum(over.map((x) => x.back)),
+    gainMonth: Math.round(sum(losing.map((x) => Math.max(0, x.newMonth)))),
+  };
+}
+/** Apply one fix (demo: a fix takes effect at once). */
+export function applyFix(state, kind, pid) {
+  const p = prod(state, pid);
+  if (!p) return null;
+  let msg = null, freed = 0;
+  if (kind === 'losing') {
+    const f = lossFix(p), before = unitProfit(p);
+    Object.assign(p, f.change);
+    p.lossWhy = null;
+    msg = `${p.name}: ${f.title.split(':')[0].toLowerCase()}. Each sale now earns ₹${fmt(unitProfit(p))} instead of ${before < 0 ? 'losing ₹' + fmt(-before) : '₹' + fmt(before)}. WOKO restocks it again.`;
+  }
+  if (kind === 'dead' && p.stock > 0) {
+    const clear = Math.round(p.price * 0.7);
+    freed = p.stock * p.cost;
+    state.tally.revenue += p.stock * clear;
+    state.tally.profit += p.stock * (clear - p.cost);
+    msg = `Cleared ${p.stock} ${p.name} at 30% off: ₹${fmt(p.stock * clear)} back as cash.`;
+    p.stock = 0;
+  }
+  if (kind === 'over') return applyAsk(state, { kind: 'offer', ref: pid });
+  if (!msg) return null;
+  state.tally.freed += freed;
+  state.tally.done++;
+  state.rev++;
+  const last = state.eqiHist.at(-1), now = eqi(state).score;
+  if (last && last.t === state.now) last.s = now; else state.eqiHist.push({ t: state.now, s: now });
+  state.log = [{ t: state.now, kind: 'you', msg }, ...state.log].slice(0, 60);
+  return msg;
+}
+
 // ---------- supplier messages (WhatsApp and phone, done by hand) ----------
 export function poMessage(state, po) {
   const s = sup(state, po.sup);
