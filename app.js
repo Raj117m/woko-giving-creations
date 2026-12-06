@@ -166,7 +166,10 @@ function go(id, opts = {}) {
   if (location.hash.slice(1) !== screen) history.replaceState(null, '', '#' + screen);
   if (switching && side && !big.matches) side = null;
   if (switching) entering = true;
-  if (switching && document.startViewTransition && !reduce.matches) document.startViewTransition(() => draw());
+  if (switching && document.startViewTransition && !reduce.matches && !document.hidden) {
+    const vt = document.startViewTransition(() => draw());
+    vt.ready.catch(() => {}); vt.finished.catch(() => {});
+  }
   else render();
   if (switching) { document.getElementById('main').focus({ preventScroll: true }); window.scrollTo({ top: 0 }); }
 }
